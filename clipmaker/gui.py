@@ -14,10 +14,8 @@ SETTINGS_FOLDER = STATE_FOLDER
 SETTINGS_PATH = SETTINGS_FOLDER / "settings.json"
 RUN_LOG_PATH = SETTINGS_FOLDER / "last-run.log"
 RECORDING_TYPES = [("Video", "*.mp4 *.mov *.mkv *.webm"), ("All files", "*.*")]
-DEFAULT_CLIP_COUNT = 5
-MAX_CLIP_COUNT = 50
 LOG_LINES_VISIBLE = 14
-REVIEW_MARKER = "review page:"
+PAGE_MARKER = "picker page:"
 POLL_MILLISECONDS = 100
 
 
@@ -36,30 +34,21 @@ class ClipMakerWindow:
         self._root.columnconfigure(1, weight=1)
         self._recording = tk.StringVar(value=self._settings.get("lastRecording", ""))
         self._game = tk.StringVar(value=self._settings.get("gameProfile", ""))
-        self._count = tk.IntVar(value=self._settings.get("count", DEFAULT_CLIP_COUNT))
         self._add_picker_row(0, "Recording", self._recording, self._browse_recording)
         self._add_picker_row(1, "Game profile", self._game, self._browse_game)
-        self._add_count_row(2)
-        self._add_buttons_row(3)
-        self._add_log(4)
+        self._add_buttons_row(2)
+        self._add_log(3)
 
     def _add_picker_row(self, row: int, text: str, variable: tk.StringVar, command) -> None:
         ttk.Label(self._root, text=text).grid(row=row, column=0, sticky="w", padx=8, pady=6)
         ttk.Entry(self._root, textvariable=variable, width=70).grid(row=row, column=1, sticky="ew")
         ttk.Button(self._root, text="Browse...", command=command).grid(row=row, column=2, padx=8)
 
-    def _add_count_row(self, row: int) -> None:
-        ttk.Label(self._root, text="Clips to make").grid(row=row, column=0, sticky="w", padx=8)
-        ttk.Spinbox(self._root, from_=1, to=MAX_CLIP_COUNT, textvariable=self._count,
-                    width=6).grid(row=row, column=1, sticky="w")
-
     def _add_buttons_row(self, row: int) -> None:
         frame = ttk.Frame(self._root)
         frame.grid(row=row, column=0, columnspan=3, sticky="w", padx=8, pady=8)
-        self._make_button = ttk.Button(frame, text="Make clips", command=self._start)
-        self._make_button.pack(side="left")
         self._pick_button = ttk.Button(frame, text="Pick shots...", command=self._start_picking)
-        self._pick_button.pack(side="left", padx=(8, 0))
+        self._pick_button.pack(side="left")
         self._stop_button = ttk.Button(frame, text="Stop", command=self._stop, state="disabled")
         self._stop_button.pack(side="left", padx=8)
         self._status = ttk.Label(frame, text="")
@@ -83,10 +72,6 @@ class ClipMakerWindow:
             title="Pick the game's game.json", filetypes=[("game.json", "*.json")])
         if chosen:
             self._game.set(chosen)
-
-    def _start(self) -> None:
-        count_arguments = ["--count", str(self._count.get())]
-        self._launch("make", count_arguments, f"Making {self._count.get()} clips...\n")
 
     def _start_picking(self) -> None:
         self._launch("pick", [], "Opening the shot picker...\n")
@@ -139,7 +124,7 @@ class ClipMakerWindow:
 
     def _on_line(self, line: str) -> None:
         self._write_log(line)
-        if REVIEW_MARKER in line:
+        if PAGE_MARKER in line:
             self._status.config(text="The page is open in your browser. Close this window when done.")
 
     def _on_finished(self, code: int) -> None:
@@ -155,7 +140,6 @@ class ClipMakerWindow:
         self._root.destroy()
 
     def _set_running(self, running: bool) -> None:
-        self._make_button.config(state="disabled" if running else "normal")
         self._pick_button.config(state="disabled" if running else "normal")
         self._stop_button.config(state="normal" if running else "disabled")
 
@@ -168,8 +152,7 @@ class ClipMakerWindow:
         self._log.config(state="disabled")
 
     def _save_settings(self) -> None:
-        settings = {"lastRecording": self._recording.get(), "gameProfile": self._game.get(),
-                    "count": self._count.get()}
+        settings = {"lastRecording": self._recording.get(), "gameProfile": self._game.get()}
         SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
         SETTINGS_PATH.write_text(json.dumps(settings, indent=2), encoding="utf-8")
 

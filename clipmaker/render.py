@@ -5,13 +5,13 @@ from pathlib import Path
 import av
 import numpy as np
 
+from .audio_mix import OUTPUT_RATE, AudioMixer
 from .framing import (BACKGROUND_BLUR_SIGMA, BACKGROUND_DIM, BACKGROUND_DOWNSCALE, Framing,
                       compute_framing)
+from .captions.track import CaptionTrack
 from .hook_overlay import HookOverlay
 from .profile import GameProfile
 
-AUDIO_RATE = 48000
-AAC_FRAME_SIZE = 1024
 VIDEO_CRF = "18"
 VIDEO_PRESET = "veryfast"
 ASPECT_SIZES = {"9x16": (1080, 1920), "16x9": (1920, 1080)}
@@ -27,6 +27,8 @@ class RenderJob:
     tilt: float
     zoom: float
     hook: str
+    muted_tracks: tuple[int, ...]
+    captions: CaptionTrack | None
     profile: GameProfile
     output: Path
 
@@ -45,23 +47,23 @@ class _ClipRenderer:
         self._graph = None
         self._video_frames = 0
         self._audio_samples = 0
+        self._mixer = None
 
     def run(self) -> None:
         with av.open(str(self._job.source)) as source:
             video = source.streams.video[0]
             video.thread_type = "AUTO"
-            audio = self._pick_audio(source)
+            audio = self._enabled_audio(source)
             with av.open(str(self._job.output), "w") as output:
                 self._open_streams(output, video, audio)
                 self._copy_range(source, video, audio)
                 self._flush()
 
-    def _pick_audio(self, source):
-        streams = source.streams.audio
-        index = self._job.profile.game_audio_stream
-        return streams[index] if len(streams) > index else None
+    def _enabled_audio(self, source) -> list:
+        return [stream for number, stream in enumerate(source.streams.audio)
+                if number not in self._job.muted_tracks]
 
-    def _open_streams(self, output, video, audio) -> None:
+    def _open_streams(self, output, video, audio: list) -> None:
         self._output = output
         self._frame_rate = _output_rate(video, self._job.profile.max_fps)
         self._video_out = output.add_stream("libx264", rate=self._frame_rate)
@@ -69,22 +71,22 @@ class _ClipRenderer:
         self._video_out.pix_fmt = "yuv420p"
         self._video_out.options = {"crf": VIDEO_CRF, "preset": VIDEO_PRESET}
         self._audio_out = None
-        self._resampler = None
-        if audio is not None:
-            self._audio_out = output.add_stream("aac", rate=AUDIO_RATE, layout="stereo")
-            self._resampler = av.AudioResampler(
-                format="fltp", layout="stereo", rate=AUDIO_RATE, frame_size=AAC_FRAME_SIZE)
+        if audio:
+            self._audio_out = output.add_stream("aac", rate=OUTPUT_RATE, layout="stereo")
+            self._mixer = AudioMixer(audio)
 
-    def _copy_range(self, source, video, audio) -> None:
+    def _copy_range(self, source, video, audio: list) -> None:
         source.seek(int(self._job.start * av.time_base), backward=True)
-        streams = [video] if audio is None else [video, audio]
-        video_done, audio_done = False, audio is None
+        streams = [video, *audio]
+        video_done, audio_done = False, not audio
+        audio_finished: set[int] = set()
         for packet in source.demux(*streams):
             for frame in packet.decode():
                 if packet.stream.type == "video":
                     video_done = video_done or self._handle_video(frame, packet.stream)
-                else:
-                    audio_done = audio_done or self._handle_audio(frame)
+                elif self._handle_audio(frame, packet.stream.index):
+                    audio_finished.add(packet.stream.index)
+            audio_done = audio_done or len(audio_finished) == len(audio)
             if video_done and audio_done:
                 return
 
@@ -154,31 +156,34 @@ class _ClipRenderer:
 
     def _encode_video(self, filtered) -> None:
         rgb = filtered.to_ndarray()
-        self._overlay.apply(rgb, self._video_frames / float(self._frame_rate))
+        seconds = self._video_frames / float(self._frame_rate)
+        self._overlay.apply(rgb, seconds)
+        if self._job.captions is not None:
+            self._job.captions.apply(rgb, seconds)
         frame = av.VideoFrame.from_ndarray(rgb, format="rgb24").reformat(format="yuv420p")
         frame.pts = self._video_frames
         frame.time_base = 1 / self._frame_rate
         self._video_frames += 1
         self._mux(self._video_out.encode(frame))
 
-    def _handle_audio(self, frame) -> bool:
+    def _handle_audio(self, frame, stream_index: int) -> bool:
         if frame.time >= self._job.end:
             return True
         if frame.time + frame.samples / frame.sample_rate <= self._job.start:
             return False
-        for resampled in self._resampler.resample(frame):
-            self._encode_audio(resampled)
+        for mixed in self._mixer.push(stream_index, frame):
+            self._encode_audio(mixed)
         return False
 
     def _encode_audio(self, frame) -> None:
         frame.pts = self._audio_samples
-        frame.time_base = Fraction(1, AUDIO_RATE)
+        frame.time_base = Fraction(1, OUTPUT_RATE)
         self._audio_samples += frame.samples
         self._mux(self._audio_out.encode(frame))
 
     def _flush(self) -> None:
-        if self._resampler is not None:
-            for frame in self._resampler.resample(None):
+        if self._mixer is not None:
+            for frame in self._mixer.flush():
                 self._encode_audio(frame)
             self._mux(self._audio_out.encode(None))
         self._mux(self._video_out.encode(None))

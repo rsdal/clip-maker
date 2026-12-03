@@ -1,6 +1,8 @@
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from .layer_blend import blend, crop_region
+
 FONT_SIZE_RATIO = 0.085
 MAX_TEXT_WIDTH_RATIO = 0.86
 TOP_POSITION_RATIO = 0.18
@@ -21,10 +23,7 @@ class HookOverlay:
         opacity = self._opacity(seconds)
         if self._region is None or opacity <= 0.0:
             return
-        top, bottom, left, right, colors, alpha = self._region
-        blend = alpha * opacity
-        target = rgb[top:bottom, left:right].astype(np.float32)
-        rgb[top:bottom, left:right] = (target * (1.0 - blend) + colors * blend).astype(np.uint8)
+        blend(rgb, self._region, opacity)
 
     def _opacity(self, seconds: float) -> float:
         fade_in = min(1.0, seconds / FADE_IN_SECONDS)
@@ -44,7 +43,7 @@ class HookOverlay:
             draw.text(((width - line_width) / 2, y), line, font=font, fill="white",
                       stroke_width=stroke, stroke_fill="black")
             y += int(font.size * LINE_SPACING_RATIO)
-        self._region = _crop_region(layer)
+        self._region = crop_region(layer)
 
 
 def _wrap(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
@@ -58,12 +57,3 @@ def _wrap(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
         else:
             current = trial
     return lines + [current]
-
-
-def _crop_region(layer: Image.Image):
-    box = layer.getbbox()
-    if box is None:
-        return None
-    left, top, right, bottom = box
-    pixels = np.asarray(layer.crop(box), dtype=np.float32)
-    return top, bottom, left, right, pixels[..., :3], pixels[..., 3:4] / 255.0

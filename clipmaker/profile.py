@@ -15,9 +15,10 @@ class GameProfile:
     min_clip_seconds: float
     max_clip_seconds: float
     hook_seconds: float
-    game_audio_stream: int
     default_pan: float
     max_fps: float
+    caption_preset: str
+    caption_vocabulary: list[str]
     output_folder: Path
 
 
@@ -33,9 +34,10 @@ def load_profile(path: Path) -> GameProfile:
         min_clip_seconds=raw.get("minClipSeconds", 15.0),
         max_clip_seconds=raw.get("maxClipSeconds", 45.0),
         hook_seconds=raw.get("hookSeconds", 2.5),
-        game_audio_stream=raw.get("gameAudioStream", 0),
         default_pan=raw.get("defaultPan", 0.0),
         max_fps=raw.get("maxFps", 60.0),
+        caption_preset=raw.get("captionPreset", "sono-box"),
+        caption_vocabulary=raw.get("captionVocabulary", []),
         output_folder=_optional_path(base, raw.get("outputFolder")) or base / "clips",
     )
 

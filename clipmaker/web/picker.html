@@ -44,6 +44,19 @@
   .shot input[type=number] { width: 100%; } .shot input[type=text] { width: 100%; }
   .badge { font-size: 12px; color: #9aa0ad; } .warn { color: #e0a43a; } .ok { color: #5fc27b; }
   .empty { color: #9aa0ad; padding: 12px; }
+  #captionLayer { position: absolute; display: none; cursor: move; pointer-events: auto; user-select: none; touch-action: none; }
+  #safeZone { position: absolute; left: 4%; right: 14%; top: 10%; bottom: 22%; border: 1px dashed #4de3ff99; pointer-events: none; display: none; }
+  .captions { border-top: 1px solid #2c3340; margin-top: 8px; padding-top: 6px; display: flex; flex-direction: column; gap: 6px; }
+  .captions .top { margin: 0; flex-wrap: wrap; }
+  .words { display: flex; flex-wrap: wrap; gap: 3px; max-height: 160px; overflow-y: auto; }
+  .words input.word { padding: 2px 4px; min-width: 24px; }
+  .words input.word.edited { border-color: #ffd34d; }
+  dialog { background: #1d2028; color: #e8e8ea; border: 1px solid #3d4556; border-radius: 8px; }
+  dialog::backdrop { background: #000a; }
+  #presetForm { display: grid; grid-template-columns: 190px 1fr; gap: 6px 10px; align-items: center; max-height: 70vh; overflow-y: auto; padding-right: 8px; }
+  #presetBody { display: flex; gap: 18px; }
+  #presetPreview { width: 270px; height: 480px; background: #000; border-radius: 6px; }
+  .colorpair { display: flex; gap: 6px; } .colorpair input[type=text] { flex: 1; }
   @media (max-width: 1000px) { main { grid-template-columns: 1fr; } #shots { max-height: none; } }
 </style>
 </head>
@@ -52,13 +65,17 @@
   <h1 id="title">Pick shots</h1>
   <span id="status"></span>
   <button id="render" class="primary" disabled>Render selected</button>
-  <a id="finalLink" href="/review" style="display:none;color:#8ec5ff">Open final review &rarr;</a>
+  <label>Speech from <select id="speechTrack"></select></label>
+  <span id="speechStatus" class="badge"></span>
+  <button id="presets">Presets&hellip;</button>
+  <button id="openFolder">Open output folder</button>
+  <button id="fresh" class="danger" title="Discard all shots and reload the F10 bookmarks">Start fresh</button>
 </header>
 <main>
   <div>
     <div id="stage">
       <video id="video" preload="auto"></video>
-      <div id="crop"><div id="hook"></div></div>
+      <div id="crop"><div id="hook"></div><div id="safeZone"></div><img id="captionLayer" draggable="false" alt=""></div>
       <div id="loading">Preparing preview&hellip;</div>
     </div>
     <div class="partbar">
@@ -88,6 +105,25 @@
   </div>
   <div id="shots"></div>
 </main>
+<dialog id="presetDialog">
+  <h3 style="margin-top:0">Caption preset</h3>
+  <div id="presetBody">
+    <div id="presetForm"></div>
+    <img id="presetPreview" alt="preview">
+  </div>
+  <div class="controls">
+    <button id="presetSave" class="primary">Save preset</button>
+    <button id="presetCancel">Cancel</button>
+    <span id="presetNote" class="badge"></span>
+  </div>
+</dialog>
+<dialog id="player">
+  <video id="playerVideo" controls style="max-height:80vh;max-width:90vw"></video>
+  <div class="controls">
+    <button id="playerPortrait">9:16</button><button id="playerLandscape">16:9</button>
+    <button id="playerClose">Close</button>
+  </div>
+</dialog>
 <script>
 const el = id => document.getElementById(id);
 const video = el("video");
@@ -164,7 +200,8 @@ function updateHeader() {
   el("render").textContent = render.running ? `Rendering ${render.done} of ${render.total}…`
     : `Render ${toRender.length} selected`;
   const rendered = selected.filter(clip => clip.rendered).length;
-  el("finalLink").style.display = rendered > 0 && !render.running ? "inline" : "none";
+  updateSpeechHeader();
+  el("fresh").disabled = render.running || data.clips.some(clip => clip.rendering);
   el("status").textContent = `${data.clips.length} shots · ${selected.length} selected · ${rendered} rendered`;
 }
 
@@ -188,6 +225,7 @@ function buildRow(clip) {
       <b data-act="select">${clip.id}</b>
       <span class="badge" data-role="state"></span>
       <button data-act="loop">Loop</button>
+      <button data-act="play">Play render</button>
       <button class="danger" data-act="delete">Delete</button>
     </div>
     <div class="grid">
@@ -199,29 +237,65 @@ function buildRow(clip) {
       <label>Zoom</label><input type="range" min="0.2" max="3" step="0.05" data-field="zoom">
       <span class="badge" data-role="zoomValue"></span>
     </div>
+    <div class="top" data-role="tracks" style="margin: 6px 0 0"></div>
+    <div class="captions">
+      <div class="top">
+        <label><input type="checkbox" data-field="captions"> Captions</label>
+        <select data-field="caption_source"><option value="speech">Speech</option><option value="typed">Typed text</option></select>
+        <select data-field="caption_preset" data-role="presetSelect"></select>
+      </div>
+      <input type="text" data-field="caption_text" data-role="typed" placeholder="Text to reveal across the clip">
+      <div class="top">
+        <label><input type="checkbox" data-field="caption_16x9"> Also on 16:9</label>
+        <button data-act="resetCaptionPosition">Reset position</button>
+        <button data-act="editWords" data-role="editWords">Edit words</button>
+      </div>
+      <div class="badge" data-role="captionNote"></div>
+      <div class="words" data-role="words"></div>
+    </div>
     <div class="top" style="margin: 6px 0 0">
       <button data-act="wholeFrame">Show whole frame</button>
       <button data-act="resetFraming">Reset framing</button>
     </div>`;
+  buildTracks(row, clip);
   row.addEventListener("click", event => rowClick(clip.id, event));
   row.addEventListener("change", event => fieldChanged(clip.id, event.target));
   row.addEventListener("input", event => fieldInput(clip.id, event.target));
   return row;
 }
 
+function buildTracks(row, clip) {
+  const box = row.querySelector('[data-role="tracks"]');
+  if (!data.session.audioTracks.length) { box.textContent = "No audio in this recording"; return; }
+  box.innerHTML = '<span class="badge">Sound:</span>';
+  data.session.audioTracks.forEach((name, number) => {
+    const label = document.createElement("label");
+    label.innerHTML = `<input type="checkbox" data-track="${number}"> ${name}`;
+    box.appendChild(label);
+  });
+}
+
 function updateRow(clip) {
+  for (const box of el(`row-${clip.id}`).querySelectorAll("[data-track]")) {
+    if (document.activeElement === box) continue;
+    box.checked = !clip.muted_tracks.includes(Number(box.dataset.track));
+  }
   const row = el(`row-${clip.id}`);
   row.classList.toggle("active", clip.id === activeId);
   for (const input of row.querySelectorAll("[data-field]")) {
     if (document.activeElement === input) continue;
     const name = input.dataset.field;
-    if (input.type === "checkbox") input.checked = clip.selected; else input.value = clip[name];
+    if (input.type === "checkbox") input.checked = Boolean(clip[name]);
+    else if (name === "caption_preset") input.value = effectivePreset(clip)?.slug ?? "";
+    else input.value = clip[name] ?? "";
   }
   const length = clip.end - clip.start;
   const outside = length < data.minSeconds || length > data.maxSeconds;
   const state = clip.rendering ? "rendering…" : (clip.rendered ? "rendered" : "needs render");
   row.querySelector('[data-role="zoomValue"]').textContent =
     clip.zoom < data.session.zoomFit + 0.01 ? "whole frame" : `${Math.round(clip.zoom * 100)}%`;
+  row.querySelector('[data-act="play"]').style.display = clip.rendered ? "" : "none";
+  updateCaptionRow(row, clip);
   const badge = row.querySelector('[data-role="state"]');
   badge.innerHTML = `<span class="${outside ? "warn" : ""}">${length.toFixed(1)} s</span> · <span class="${clip.rendered ? "ok" : ""}">${state}</span>`;
 }
@@ -233,11 +307,26 @@ async function setFraming(id, fields) {
 function rowClick(id, event) {
   const act = event.target.dataset.act;
   if (act === "delete") { deleteShot(id); return; }
+  if (act === "play") { openPlayer(id, 0); return; }
+  if (act === "resetCaptionPosition") { setFraming(id, {caption_x: null, caption_y: null}); return; }
+  if (act === "editWords") { toggleWords(id, event.target.closest(".shot")); return; }
+  if (event.target.dataset.start !== undefined) { select(id); video.currentTime = Number(event.target.dataset.start); return; }
   if (act === "wholeFrame") { setFraming(id, {zoom: data.session.zoomFit, pan: 0, tilt: 0}); return; }
   if (act === "resetFraming") { setFraming(id, {zoom: 1, pan: 0, tilt: 0}); return; }
   select(id);
   if (act === "loop") { startLoop(); }
 }
+
+function openPlayer(id, fileIndex) {
+  const clip = data.clips.find(item => item.id === id);
+  video.pause(); stopLoop();
+  el("playerVideo").src = `/media/clip/${encodeURIComponent(clip.files[fileIndex])}?t=${Date.now()}`;
+  el("playerVideo").dataset.clip = id;
+  if (!el("player").open) el("player").showModal();
+  el("playerVideo").play();
+}
+
+function closePlayer() { el("playerVideo").pause(); el("player").close(); }
 
 function select(id) {
   activeId = id;
@@ -247,12 +336,19 @@ function select(id) {
 }
 
 async function fieldChanged(id, input) {
+  if (input.dataset.track !== undefined) { toggleTrack(id); return; }
   const name = input.dataset.field;
   if (!name) return;
   const value = input.type === "checkbox" ? input.checked
-    : (input.type === "text" ? input.value : Number(input.value));
+    : (input.type === "text" || input.tagName === "SELECT" ? input.value : Number(input.value));
   apply(await call(`/api/clip/${id}`, {[name]: value}));
   if (data.render.running === false && data.clips.some(clip => clip.rendering)) refresh();
+}
+
+async function toggleTrack(id) {
+  const row = el(`row-${id}`), muted = [];
+  for (const box of row.querySelectorAll("[data-track]")) if (!box.checked) muted.push(Number(box.dataset.track));
+  apply(await call(`/api/clip/${id}`, {muted_tracks: muted}));
 }
 
 const LIVE_FIELDS = ["pan", "tilt", "zoom", "hook"];
@@ -352,6 +448,7 @@ function updateOverlay() {
   crop.style.height = `${cropHeight * 100}%`;
   const pixels = el("stage").clientWidth * cropWidth;
   hook.style.fontSize = `${0.085 * pixels}px`;
+  updateCaptionLayer();
   const inHookWindow = video.currentTime >= clip.start && video.currentTime <= clip.start + data.hookSeconds;
   hook.textContent = el("hookAlways").checked || inHookWindow ? clip.hook : "";
 }
@@ -403,10 +500,19 @@ el("setStart").onclick = () => editActive({start: Number(video.currentTime.toFix
 el("setEnd").onclick = () => editActive({end: Number(video.currentTime.toFixed(2))});
 el("playShot").onclick = () => { if (loopShot) { stopLoop(); video.pause(); } else startLoop(); };
 el("hookAlways").onchange = updateOverlay;
+el("playerPortrait").onclick = () => openPlayer(el("playerVideo").dataset.clip, 0);
+el("playerLandscape").onclick = () => openPlayer(el("playerVideo").dataset.clip, 1);
+el("playerClose").onclick = closePlayer;
+el("openFolder").onclick = () => call("/api/open-folder", {});
+el("fresh").onclick = async () => {
+  if (confirm("Discard all shots and reload the F10 bookmarks? Rendered files stay in the folder.")) {
+    apply(await call("/api/fresh", {}));
+  }
+};
 el("render").onclick = async () => { apply(await call("/api/render", {})); refresh(); };
 
 document.addEventListener("keydown", event => {
-  if (["INPUT", "TEXTAREA"].includes(event.target.tagName) && event.target.type !== "checkbox" && event.target.type !== "range") return;
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName) && event.target.type !== "checkbox" && event.target.type !== "range") return;
   const key = event.key.toLowerCase();
   if (key === " ") { event.preventDefault(); togglePlay(); }
   else if (key === "m") addShot();
@@ -419,8 +525,233 @@ document.addEventListener("keydown", event => {
   else if (key === "arrowleft") seekBy(event.shiftKey ? -5 : -1);
 });
 
+// ---- captions -------------------------------------------------------------
+let presets = {list: [], fonts: []};
+const captionCache = {}, captionLoading = {};
+
+async function loadPresets() {
+  const loaded = await call("/api/presets");
+  presets = {list: loaded.presets, fonts: loaded.fonts};
+  rowsSignature = null;
+  if (data) drawShots();
+}
+
+function effectivePreset(clip) {
+  const wanted = clip.caption_preset || data.defaultPreset;
+  return presets.list.find(item => item.slug === wanted) || presets.list[0] || null;
+}
+
+function fillPresetSelect(select) {
+  const chosen = select.value;
+  select.innerHTML = presets.list.map(item => `<option value="${item.slug}">${item.name}</option>`).join("");
+  select.value = chosen;
+}
+
+function updateCaptionRow(row, clip) {
+  const select = row.querySelector('[data-role="presetSelect"]');
+  if (select.options.length !== presets.list.length) fillPresetSelect(select);
+  select.value = effectivePreset(clip)?.slug ?? "";
+  const typed = clip.caption_source === "typed";
+  row.querySelector('[data-role="typed"]').style.display = typed ? "" : "none";
+  row.querySelector('[data-role="editWords"]').style.display = clip.captions && !typed ? "" : "none";
+  row.querySelector('[data-role="captionNote"]').textContent = captionNote(clip);
+  for (const field of ["caption_source", "caption_preset", "caption_16x9"]) {
+    row.querySelector(`[data-field="${field}"]`).disabled = !clip.captions;
+  }
+}
+
+function captionNote(clip) {
+  if (!clip.captions) return "";
+  const transcript = data.transcript;
+  if (clip.caption_source === "typed") return clip.caption_text.trim() ? "" : "Type the text to show.";
+  if (transcript.state === "transcribing") return `Listening to the recording… ${Math.round(transcript.progress * 100)}%`;
+  if (transcript.state === "unavailable" || transcript.state === "error") return transcript.error;
+  if (transcript.state === "ready" && clip.captionWords === 0) return "No speech found in this shot. Switch to Typed text to use your own words.";
+  return "";
+}
+
+function updateSpeechHeader() {
+  const select = el("speechTrack"), tracks = data.session.audioTracks;
+  if (select.options.length !== tracks.length) {
+    select.innerHTML = tracks.map((name, number) => `<option value="${number}">${name}</option>`).join("");
+  }
+  if (document.activeElement !== select) select.value = String(data.speechTrack);
+  select.disabled = tracks.length === 0;
+  const transcript = data.transcript;
+  el("speechStatus").textContent = {
+    idle: "", transcribing: `Transcribing ${Math.round(transcript.progress * 100)}%`,
+    ready: `Speech ready · ${transcript.words} words`, unavailable: "Speech captions unavailable",
+    error: "Transcription failed"}[transcript.state] || "";
+  el("speechStatus").title = transcript.error;
+}
+
+async function ensureCaptions(clip) {
+  if (!clip.captions) return;
+  const version = clip.captionVersion;
+  if (captionLoading[clip.id] === version) return;
+  captionLoading[clip.id] = version;
+  const timeline = await (await fetch(`/api/caption/${clip.id}/timeline`)).json();
+  const entry = {version, size: timeline.size, states: timeline.states.map(state => ({...state, image: null}))};
+  captionCache[clip.id] = entry;
+  await Promise.all(entry.states.map(async (state, index) => {
+    const response = await fetch(`/api/caption/${clip.id}/${index}.png?v=${version}`);
+    if (!response.ok) return;
+    const box = response.headers.get("X-Box").split(",").map(Number);
+    state.image = {url: URL.createObjectURL(await response.blob()), box};
+  }));
+  updateCaptionLayer();
+}
+
+function updateCaptionLayer() {
+  const layer = el("captionLayer"), clip = data && active();
+  const hide = () => { layer.style.display = "none"; el("safeZone").style.display = "none"; };
+  if (!clip || !clip.captions) { hide(); return; }
+  el("safeZone").style.display = "block";
+  const entry = captionCache[clip.id];
+  if (!entry || entry.version !== clip.captionVersion) { ensureCaptions(clip); layer.style.display = "none"; return; }
+  const seconds = video.currentTime - clip.start;
+  const state = entry.states.find(item => seconds >= item.start && seconds < item.end);
+  if (!state || !state.image) { layer.style.display = "none"; return; }
+  if (dragState) return;
+  const [left, top, right, bottom] = state.image.box, [width, height] = entry.size;
+  Object.assign(layer.style, {display: "block", transform: "", left: `${left / width * 100}%`,
+    top: `${top / height * 100}%`, width: `${(right - left) / width * 100}%`,
+    height: `${(bottom - top) / height * 100}%`});
+  if (layer.dataset.url !== state.image.url) { layer.src = state.image.url; layer.dataset.url = state.image.url; }
+}
+
+let dragState = null;
+el("captionLayer").addEventListener("pointerdown", event => {
+  dragState = {x: event.clientX, y: event.clientY};
+  el("captionLayer").setPointerCapture(event.pointerId);
+});
+el("captionLayer").addEventListener("pointermove", event => {
+  if (!dragState) return;
+  el("captionLayer").style.transform = `translate(${event.clientX - dragState.x}px, ${event.clientY - dragState.y}px)`;
+});
+el("captionLayer").addEventListener("pointerup", async event => {
+  if (!dragState) return;
+  const clip = active(), preset = effectivePreset(clip), box = el("crop").getBoundingClientRect();
+  const x = (clip.caption_x ?? preset.x) + (event.clientX - dragState.x) / box.width;
+  const y = (clip.caption_y ?? preset.y) + (event.clientY - dragState.y) / box.height;
+  dragState = null;
+  apply(await call(`/api/clip/${clip.id}`, {caption_x: Math.min(1, Math.max(0, x)), caption_y: Math.min(1, Math.max(0, y))}));
+});
+
+async function toggleWords(id, row) {
+  const box = row.querySelector('[data-role="words"]');
+  if (box.dataset.open) { box.innerHTML = ""; delete box.dataset.open; return; }
+  box.dataset.open = "1";
+  const clip = data.clips.find(item => item.id === id);
+  for (const word of await (await fetch(`/api/transcript/${id}`)).json()) {
+    const input = document.createElement("input");
+    Object.assign(input, {type: "text", className: "word", value: word.text, placeholder: word.original,
+      size: Math.max(2, word.text.length)});
+    Object.assign(input.dataset, {index: word.index, original: word.original, start: word.start});
+    input.classList.toggle("edited", word.text !== word.original);
+    input.addEventListener("change", () => editWord(clip, input));
+    box.appendChild(input);
+  }
+}
+
+async function editWord(clip, input) {
+  const edits = {...clip.caption_edits};
+  if (input.value === input.dataset.original) delete edits[input.dataset.index]; else edits[input.dataset.index] = input.value;
+  input.classList.toggle("edited", input.value !== input.dataset.original);
+  apply(await call(`/api/clip/${clip.id}`, {caption_edits: edits}));
+}
+
+el("speechTrack").onchange = async () => apply(await call("/api/speech-track", {track: Number(el("speechTrack").value)}));
+
+// ---- preset editor ---------------------------------------------------------
+const PRESET_FIELDS = [
+  ["name", "Name", "text"], ["font", "Font", "font"], ["fontSize", "Size (of frame)", "number", 0.03, 0.2, 0.005],
+  ["uppercase", "All caps", "check"], ["textColor", "Text color", "color"],
+  ["outlineColor", "Outline color (empty = none)", "color"], ["outlineWidth", "Outline width", "number", 0, 0.4, 0.01],
+  ["shadowColor", "Shadow color (empty = none)", "color"], ["shadowOffset", "Shadow offset", "number", 0, 0.2, 0.01],
+  ["glowColor", "Glow color (empty = none)", "color"], ["glowRadius", "Glow size", "number", 0, 1, 0.05],
+  ["wordsPerGroup", "Words per group", "number", 1, 8, 1], ["maxLines", "Max lines", "number", 1, 4, 1],
+  ["maxWidth", "Max width", "number", 0.3, 1, 0.02], ["activeColor", "Spoken word color", "color"],
+  ["activeBox", "Spoken word box (empty = none)", "color"], ["activeScale", "Spoken word size", "number", 1, 1.6, 0.05],
+  ["boxColor", "Box behind text (empty = none)", "color"], ["boxPadding", "Box padding", "number", 0, 1, 0.05],
+  ["boxRadius", "Box roundness", "number", 0, 1, 0.05], ["popIn", "Pop-in animation", "check"],
+  ["maskProfanity", "Mask profanity (f***)", "check"], ["x", "Position X", "number", 0, 1, 0.01],
+  ["y", "Position Y", "number", 0, 1, 0.01]];
+let previewTimer = null;
+
+function openPresetEditor() {
+  const base = (active() && effectivePreset(active())) || presets.list[0] || {};
+  const form = el("presetForm");
+  form.innerHTML = "";
+  for (const [key, label, kind, min, max, step] of PRESET_FIELDS) {
+    const caption = document.createElement("label");
+    caption.textContent = label;
+    form.appendChild(caption);
+    form.appendChild(buildPresetInput(key, kind, base[key] ?? "", min, max, step));
+  }
+  form.querySelector('[data-key="name"]').value = `${base.name || "My preset"} copy`;
+  el("presetNote").textContent = "Saving with an existing name replaces that preset.";
+  el("presetDialog").showModal();
+  refreshPresetPreview();
+}
+
+function buildPresetInput(key, kind, value, min, max, step) {
+  const input = document.createElement("input");
+  input.dataset.key = key; input.dataset.kind = kind;
+  if (kind === "font") {
+    const select = document.createElement("select");
+    select.dataset.key = key; select.dataset.kind = kind;
+    select.innerHTML = ['<option value="">Default (Segoe UI Bold)</option>',
+      ...presets.fonts.map(name => `<option value="${name}">${name}</option>`)].join("");
+    select.value = value;
+    return select;
+  }
+  if (kind === "check") { input.type = "checkbox"; input.checked = Boolean(value); return input; }
+  if (kind === "number") { Object.assign(input, {type: "number", min, max, step, value}); return input; }
+  input.type = "text"; input.value = value;
+  if (kind !== "color") return input;
+  const wrap = document.createElement("div"), picker = document.createElement("input");
+  wrap.className = "colorpair"; picker.type = "color";
+  picker.value = /^#[0-9a-f]{6}/i.test(value) ? value.slice(0, 7) : "#ffffff";
+  picker.oninput = () => { input.value = picker.value; refreshPresetPreview(); };
+  wrap.append(input, picker);
+  return wrap;
+}
+
+function readPreset() {
+  const raw = {};
+  for (const input of el("presetForm").querySelectorAll("[data-key]")) {
+    const kind = input.dataset.kind;
+    raw[input.dataset.key] = kind === "check" ? input.checked : (kind === "number" ? Number(input.value) : input.value.trim());
+  }
+  return raw;
+}
+
+function refreshPresetPreview() {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(async () => {
+    const response = await fetch("/api/preset-preview", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(readPreset())});
+    if (response.ok) el("presetPreview").src = URL.createObjectURL(await response.blob());
+  }, 200);
+}
+
+el("presetForm").addEventListener("input", refreshPresetPreview);
+el("presets").onclick = openPresetEditor;
+el("presetCancel").onclick = () => el("presetDialog").close();
+el("presetSave").onclick = async () => {
+  const raw = readPreset();
+  if (!raw.name) { el("presetNote").textContent = "Give the preset a name."; return; }
+  await call("/api/preset", raw);
+  await loadPresets();
+  const clip = active();
+  const slug = raw.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "preset";
+  if (clip) apply(await call(`/api/clip/${clip.id}`, {caption_preset: slug}));
+  el("presetDialog").close();
+};
+
 window.addEventListener("resize", updateOverlay);
-refresh();
+loadPresets().then(refresh);
+requestAnimationFrame(function tick() { updateCaptionLayer(); requestAnimationFrame(tick); });
 </script>
 </body>
 </html>

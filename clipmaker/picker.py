@@ -15,6 +15,8 @@ class PickerSession:
             self.duration = container.duration / av.time_base
             video = container.streams.video[0].codec_context
             self.width, self.height = video.width, video.height
+            self.audio_tracks = [_describe_track(number, stream)
+                                 for number, stream in enumerate(container.streams.audio)]
         threading.Thread(target=self._prepare, args=(proxy_folder,), daemon=True).start()
 
     def _prepare(self, proxy_folder: Path) -> None:
@@ -33,3 +35,8 @@ class PickerSession:
 
     def _set_progress(self, progress: float) -> None:
         self.proxy.progress = progress
+
+
+def _describe_track(number: int, stream) -> str:
+    layout = stream.layout.name if stream.layout else f"{stream.channels} ch"
+    return f"Track {number + 1} ({layout})"

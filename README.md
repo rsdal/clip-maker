@@ -1,35 +1,41 @@
 # clip-maker
 
-Cuts post-ready vertical (9:16) and horizontal (16:9) clips from long gameplay recordings, with a one-by-one review page.
+Cuts post-ready vertical (9:16) and horizontal (16:9) clips from a long gameplay recording, with TikTok-style animated captions.
 
-Needs Python 3.10+ with `av`, `numpy` and `pillow` (`py -m pip install av numpy pillow`). No ffmpeg install: PyAV bundles it.
+Needs Python 3.10+ with `av`, `numpy` and `pillow` (`py -m pip install av numpy pillow`). No ffmpeg install: PyAV bundles it. Speech captions also need `faster-whisper` (installed; see Captions).
 
-`libs/` holds a copy of `av` (gitignored) so the tool works even when the Python in use has no `av`. Settings and the last run's log are in `.state/` (gitignored).
+`libs/` holds a copy of `av` (gitignored) so the tool works even when the Python in use has no `av`. Settings, transcripts and the last run's log are in `.state/` (gitignored).
 
 ## Use
 
-Double-click `Clip Maker.bat`: pick the recording, pick the game's `game.json` (remembered next time), set how many clips, press Make clips. The review page opens in your browser when the clips are rendered. Closing the window stops the review page.
+Double-click `Clip Maker.bat`: pick the recording, pick the game's `game.json` (remembered next time) and press **Pick shots...**. The picker opens in your browser. Closing the window stops it.
 
-**Pick shots...** opens a page where you choose the moments yourself, before anything is rendered. The recording plays (a small preview copy is made first if the browser can't play the file, e.g. ProRes; about 9x realtime). Long recordings are split into parts (default 1 minute; pick 30 s, 1, 2, 5 min or the whole video): the big timeline shows one part, **Previous/Next part** (or `[` and `]`) jump between them, and the thin bar underneath shows the whole recording with your shots; click it to jump anywhere. Playing across a part boundary moves to the next part. Press **M** to add a shot at the playhead, **I**/**O** to set its start and end, use Pan, Up/Down and Zoom to frame the 9:16 version (the yellow frame is what it shows; **Show whole frame** fits the entire picture, hotbar included, and fills the empty space above and below with a blurred, dimmed copy of the video; **Reset framing** goes back to the centered crop; 16:9 versions always show the full frame), type the hook text (previewed on the video), **P** to loop the shot, Space to play, arrows to seek. Existing F10 bookmarks are loaded as shots. **Render N selected** renders only the ticked shots, then **Open final review** shows the finished files to approve.
+Opening a recording again resumes its shots (times, framing, hook, sound and caption settings) from `shots.json` in its output folder. **Start fresh** discards them and reloads the F10 bookmarks.
 
-The same thing from a terminal:
+In the picker the recording plays (a small preview copy is made first if the browser can't play the file, e.g. ProRes). Long recordings are split into parts (30 s, 1, 2, 5 min or the whole video); **Previous/Next part** (or `[` and `]`) jump between them. Press **M** to add a shot at the playhead, **I**/**O** to set its start and end, use Pan, Up/Down and Zoom to frame the 9:16 version (**Show whole frame** fits the entire picture and fills the empty space with a blurred copy; 16:9 always shows the full frame), **P** to loop the shot, Space to play, arrows to seek. Existing F10 bookmarks are loaded as shots. **Render N selected** renders the ticked shots into `<outputFolder>/<recording>/` as `<recording>_<shot>_9x16.mp4` and `..._16x9.mp4`; **Play render** previews a finished shot and **Open output folder** shows the files.
 
-```
-py -m clipmaker make "<session.mp4>" --game "<game>/ClipMaker/game.json" --count 5
-```
+The same thing from a terminal: `py -m clipmaker pick "<session.mp4>" --game "<game>/ClipMaker/game.json"`. `CLIPMAKER_PORT` changes the page port (default 8765).
 
-1. Finds the bookmarks file the game wrote for that recording (or pass `--bookmarks file.json`).
-2. Fills up to `--count` clips: bookmarks first, then the loudest unmarked moments.
-3. Renders each clip in 9:16 and 16:9 into the batch folder.
-4. Opens the review page at http://127.0.0.1:8765/. Approve (A), reject (R), or change start, end, pan and hook text and re-cut. Approved clips are copied to `<batch>/ready/`.
+## Sound
 
-`py -m clipmaker pick "<session>" --game "<game.json>"` opens the shot picker directly. `CLIPMAKER_PORT` changes the page port (default 8765).
+The shot's **Sound** row lists the recording's audio tracks. Untick a track to leave it out of the clip; the rest are mixed. With one mixed track, unticking it makes the clip silent. Captions are timed from the **Speech from** track chosen in the header, whether or not that track is ticked in a shot.
 
-`--plan-only` stops after step 2, so hook text can be written into `batch.json` before `py -m clipmaker render "<batch>" --game ...` renders the clips. `py -m clipmaker review "<batch folder>" --game ...` reopens a batch.
+## Captions
+
+Tick **Captions** on a shot. Words appear a few at a time with the spoken word highlighted.
+
+- **Speech**: the recording is transcribed once (English, `faster-whisper`, on the GPU when available) and cached in `.state/transcripts/`. **Edit words** fixes mistakes (clear a word to drop it); a word you click jumps the playhead there. `captionVocabulary` in `game.json` lists game names and terms to help spelling.
+- **Typed text**: the text you type is spread evenly across the shot.
+- Drag the caption on the video to move it (the cyan dashed box is the TikTok-safe area); **Reset position** goes back to the preset's.
+- Captions go on 16:9 too unless **Also on 16:9** is unticked. The hook text is separate and stays at the top.
+
+Presets are one JSON file each in `presets/` (Sono Box, Outline Pop, Solid Box, Glow). **Presets...** opens an editor with a live preview and saves a new file; `captionPreset` in `game.json` picks the default. Fonts come from the `fonts/` folder (`.ttf`/`.otf`); drop more files there and they appear in the font dropdown. The shipped presets use TikTok Sans (SIL Open Font License, licence file in `fonts/`); a preset with no font falls back to Segoe UI Bold.
+
+Install the speech package with `py -m pip install faster-whisper`. The first transcription downloads the speech model (`distil-large-v3`, about 1.5 GB). For GPU use, also `py -m pip install nvidia-cublas-cu12 nvidia-cudnn-cu12`; otherwise it runs on the CPU.
 
 ## game.json
 
-Lives in the game's own repo. Paths are relative to the file. Keys (all optional except `name`): `bookmarksFolder`, `outputFolder`, `secondsBeforeBookmark`, `secondsAfterBookmark`, `minClipSeconds`, `maxClipSeconds`, `hookSeconds`, `gameAudioStream`, `defaultPan`, `maxFps`, `fontPath`.
+Lives in the game's own repo. Paths are relative to the file. Keys (all optional except `name`): `bookmarksFolder`, `outputFolder`, `secondsBeforeBookmark`, `secondsAfterBookmark`, `minClipSeconds`, `maxClipSeconds`, `hookSeconds`, `defaultPan`, `maxFps`, `fontPath` (hook text), `captionPreset`, `captionVocabulary`.
 
 ## Bookmarks file
 
@@ -42,4 +48,4 @@ Lives in the game's own repo. Paths are relative to the file. Keys (all optional
 
 ## Not built yet
 
-Posting and scheduling, speech captions, music, end cards, a shot-recipe builder, other-engine adapters.
+Posting and scheduling, music, end cards, other-engine adapters.
