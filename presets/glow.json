@@ -13,6 +13,7 @@
   "wordsPerGroup": 3,
   "maxLines": 2,
   "maxWidth": 0.86,
+  "wordSpacing": 0.12,
   "activeColor": "#7DF9FF",
   "activeBox": "",
   "activeScale": 1.08,

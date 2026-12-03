@@ -110,7 +110,7 @@ def _handler_for(batch: Batch, profile: GameProfile, picker: PickerSession,
             elif parts == ["api", "fresh"]:
                 self._start_fresh()
             elif parts == ["api", "preset"]:
-                save_preset(body)
+                save_preset(body, body.get("slug"))
             elif parts == ["api", "speech-track"]:
                 batch.speech_track = int(body["track"])
                 batch.save()

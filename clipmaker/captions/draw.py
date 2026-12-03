@@ -49,27 +49,27 @@ def _display(text: str, preset: Preset) -> str:
 
 def _place(texts, active, font, pixels, size, position, preset) -> list[_Slot]:
     width, height = size
-    space = font.getlength(" ")
-    lines = _wrap(texts, font, space, width * preset.max_width)
+    space = font.getlength(" ") + pixels * preset.word_spacing
+    # Every word reserves room for the enlarged highlight so words never touch or shift.
+    widths = [font.getlength(text) * max(1.0, preset.active_scale) for text in texts]
+    lines = _wrap(widths, space, width * preset.max_width)
     line_height = pixels * LINE_SPACING_RATIO
     top = position[1] * height - line_height * len(lines) / 2
     slots = []
     for row, line in enumerate(lines):
-        line_width = sum(font.getlength(texts[i]) for i in line) + space * (len(line) - 1)
+        line_width = sum(widths[i] for i in line) + space * (len(line) - 1)
         left = position[0] * width - line_width / 2
         middle = top + line_height * (row + 0.5)
         for index in line:
-            word_width = font.getlength(texts[index])
-            slots.append(_Slot(texts[index], left, middle, word_width, index == active))
-            left += word_width + space
+            slots.append(_Slot(texts[index], left, middle, widths[index], index == active))
+            left += widths[index] + space
     return slots
 
 
-def _wrap(texts, font, space, max_width) -> list[list[int]]:
+def _wrap(widths, space, max_width) -> list[list[int]]:
     lines: list[list[int]] = [[]]
     used = 0.0
-    for index, text in enumerate(texts):
-        length = font.getlength(text)
+    for index, length in enumerate(widths):
         if lines[-1] and used + space + length > max_width:
             lines.append([])
             used = 0.0

@@ -28,6 +28,7 @@ class Preset:
     words_per_group: int = 3
     max_lines: int = 2
     max_width: float = 0.86
+    word_spacing: float = 0.2
     active_color: str = "#FFFFFF"
     active_box: str = ""
     active_scale: float = 1.0
@@ -59,9 +60,14 @@ def list_presets() -> dict[str, Preset]:
     return found
 
 
-def save_preset(raw: dict) -> str:
+def slug_for(name: str) -> str:
+    return SLUG_PATTERN.sub("-", name.lower()).strip("-") or "preset"
+
+
+def save_preset(raw: dict, slug: str | None = None) -> str:
+    """Writes presets/<slug>.json; without a slug the file is named after the preset."""
     preset = preset_from_json(raw)
-    slug = SLUG_PATTERN.sub("-", preset.name.lower()).strip("-") or "preset"
+    slug = slug_for(slug) if slug else slug_for(preset.name)
     PRESETS_FOLDER.mkdir(parents=True, exist_ok=True)
     (PRESETS_FOLDER / f"{slug}.json").write_text(
         json.dumps(preset.to_json(), indent=2), encoding="utf-8")

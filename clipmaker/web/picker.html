@@ -12,6 +12,7 @@
   main { display: grid; grid-template-columns: minmax(520px, 1fr) 420px; gap: 16px; align-items: start; }
   #stage { position: relative; background: #000; overflow: hidden; border-radius: 6px; line-height: 0; }
   #video { width: 100%; display: block; }
+  #crop.editing { outline-style: solid; }
   #crop { position: absolute; pointer-events: none; box-shadow: 0 0 0 9999px rgba(0,0,0,.6); outline: 2px dashed #ffd34d; display: none; }
   #hook { position: absolute; left: 50%; transform: translateX(-50%); top: 18%; width: 86%; text-align: center; color: #fff; font-weight: 800; line-height: 1.15; paint-order: stroke fill; -webkit-text-stroke: .2em #000; }
   #loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #000c; line-height: 1.4; font-size: 16px; text-align: center; padding: 20px; }
@@ -99,20 +100,24 @@
       <button id="setStart">Set start (I)</button>
       <button id="setEnd">Set end (O)</button>
       <button id="playShot">Loop shot (P)</button>
+      <button id="editFraming" title="Drag the yellow frame on the video; scroll to zoom; hold Shift to drag slowly">Edit framing (E)</button>
       <label><input type="checkbox" id="hookAlways" checked> Always show hook</label>
     </div>
-    <div class="hint">Arrows seek 1 s (Shift: 5 s). The yellow frame is what the 9:16 video shows: Pan and Up/Down move it, Zoom resizes it. Zoomed out past the full height, the empty space above and below is filled with a blurred copy of the video. 16:9 versions always show the full frame.</div>
+    <div class="hint">Arrows seek 1 s (Shift: 5 s). <b>Edit framing</b> (E) lets you drag the yellow frame on the video and scroll to zoom (hold Shift to move slowly); the number boxes next to the sliders take exact values. The yellow frame is what the 9:16 video shows: Pan and Up/Down move it, Zoom resizes it. Zoomed out past the full height, the empty space above and below is filled with a blurred copy of the video. 16:9 versions always show the full frame.</div>
   </div>
   <div id="shots"></div>
 </main>
 <dialog id="presetDialog">
-  <h3 style="margin-top:0">Caption preset</h3>
+  <h3 style="margin-top:0">Caption preset
+    <select id="presetPick" style="margin-left:10px;font-size:14px"></select>
+  </h3>
   <div id="presetBody">
     <div id="presetForm"></div>
     <img id="presetPreview" alt="preview">
   </div>
   <div class="controls">
-    <button id="presetSave" class="primary">Save preset</button>
+    <button id="presetSave" class="primary">Save changes</button>
+    <button id="presetSaveNew">Save as new preset</button>
     <button id="presetCancel">Cancel</button>
     <span id="presetNote" class="badge"></span>
   </div>
@@ -232,10 +237,12 @@ function buildRow(clip) {
       <label>Start</label><input type="number" step="0.5" data-field="start">
       <input type="number" step="0.5" data-field="end">
       <label>Hook</label><input type="text" data-field="hook" style="grid-column: span 2" placeholder="first 2.5 s text">
-      <label>Pan</label><input type="range" min="-1" max="1" step="0.05" data-field="pan" style="grid-column: span 2">
-      <label>Up/Down</label><input type="range" min="-1" max="1" step="0.05" data-field="tilt" style="grid-column: span 2">
-      <label>Zoom</label><input type="range" min="0.2" max="3" step="0.05" data-field="zoom">
-      <span class="badge" data-role="zoomValue"></span>
+      <label>Pan</label><input type="range" min="-1" max="1" step="0.01" data-field="pan">
+      <input type="number" min="-1" max="1" step="0.01" data-field="pan" title="Exact value, -1 (left) to 1 (right)">
+      <label>Up/Down</label><input type="range" min="-1" max="1" step="0.01" data-field="tilt">
+      <input type="number" min="-1" max="1" step="0.01" data-field="tilt" title="Exact value, -1 (up) to 1 (down)">
+      <label>Zoom</label><input type="range" min="0.2" max="3" step="0.01" data-field="zoom">
+      <input type="number" min="0.2" max="4" step="0.01" data-field="zoom" title="1 = full height; below 1 shows the blurred background">
     </div>
     <div class="top" data-role="tracks" style="margin: 6px 0 0"></div>
     <div class="captions">
@@ -292,8 +299,6 @@ function updateRow(clip) {
   const length = clip.end - clip.start;
   const outside = length < data.minSeconds || length > data.maxSeconds;
   const state = clip.rendering ? "rendering…" : (clip.rendered ? "rendered" : "needs render");
-  row.querySelector('[data-role="zoomValue"]').textContent =
-    clip.zoom < data.session.zoomFit + 0.01 ? "whole frame" : `${Math.round(clip.zoom * 100)}%`;
   row.querySelector('[data-act="play"]').style.display = clip.rendered ? "" : "none";
   updateCaptionRow(row, clip);
   const badge = row.querySelector('[data-role="state"]');
@@ -356,7 +361,7 @@ const LIVE_FIELDS = ["pan", "tilt", "zoom", "hook"];
 function fieldInput(id, input) {
   if (!LIVE_FIELDS.includes(input.dataset.field)) return;
   const clip = data.clips.find(item => item.id === id);
-  clip[input.dataset.field] = input.type === "range" ? Number(input.value) : input.value;
+  clip[input.dataset.field] = input.type === "text" ? input.value : Number(input.value);
   updateRow(clip);
   updateOverlay();
 }
@@ -498,6 +503,69 @@ el("play").onclick = togglePlay;
 el("add").onclick = addShot;
 el("setStart").onclick = () => editActive({start: Number(video.currentTime.toFixed(2))});
 el("setEnd").onclick = () => editActive({end: Number(video.currentTime.toFixed(2))});
+// ---- edit framing: drag the yellow frame, scroll to zoom --------------------
+let editFraming = false, frameDrag = null, zoomTimer = null;
+
+function setEditFraming(on) {
+  editFraming = on;
+  el("crop").style.pointerEvents = on ? "auto" : "none";
+  el("crop").style.cursor = on ? "move" : "";
+  el("crop").classList.toggle("editing", on);
+  el("editFraming").textContent = on ? "Done editing framing (E)" : "Edit framing (E)";
+  el("editFraming").classList.toggle("primary", on);
+}
+
+function frameSize(clip) {
+  return {width: (9 / 16) / (data.session.width / data.session.height) / clip.zoom, height: 1 / clip.zoom};
+}
+
+const round3 = value => Math.round(value * 1000) / 1000;
+
+function offsetToValue(room, offset, fallback) {
+  return Math.abs(room) < 1e-6 ? fallback : round3(Math.max(-1, Math.min(1, offset / room - 1)));
+}
+
+el("crop").addEventListener("pointerdown", event => {
+  const clip = active();
+  if (!editFraming || !clip || event.target !== el("crop")) return;
+  const size = frameSize(clip);
+  frameDrag = {x: event.clientX, y: event.clientY,
+    left: (1 - size.width) / 2 * (1 + clip.pan), top: (1 - size.height) / 2 * (1 + clip.tilt)};
+  video.pause(); stopLoop();
+  el("crop").setPointerCapture(event.pointerId);
+});
+
+el("crop").addEventListener("pointermove", event => {
+  const clip = active();
+  if (!frameDrag || !clip) return;
+  const box = el("stage").getBoundingClientRect(), speed = event.shiftKey ? 0.2 : 1, size = frameSize(clip);
+  frameDrag.left += (event.clientX - frameDrag.x) / box.width * speed;
+  frameDrag.top += (event.clientY - frameDrag.y) / box.height * speed;
+  frameDrag.x = event.clientX; frameDrag.y = event.clientY;
+  clip.pan = offsetToValue((1 - size.width) / 2, frameDrag.left, clip.pan);
+  clip.tilt = offsetToValue((1 - size.height) / 2, frameDrag.top, clip.tilt);
+  updateRow(clip); updateOverlay();
+});
+
+el("crop").addEventListener("pointerup", async () => {
+  const clip = active();
+  if (!frameDrag || !clip) return;
+  frameDrag = null;
+  apply(await call(`/api/clip/${clip.id}`, {pan: clip.pan, tilt: clip.tilt}));
+});
+
+el("stage").addEventListener("wheel", event => {
+  const clip = active();
+  if (!editFraming || !clip) return;
+  event.preventDefault();
+  clip.zoom = round3(Math.max(0.2, Math.min(3, clip.zoom * Math.exp(-event.deltaY * (event.shiftKey ? 0.0003 : 0.0015)))));
+  updateRow(clip); updateOverlay();
+  clearTimeout(zoomTimer);
+  zoomTimer = setTimeout(async () => apply(await call(`/api/clip/${clip.id}`, {zoom: clip.zoom})), 300);
+}, {passive: false});
+
+el("editFraming").onclick = () => setEditFraming(!editFraming);
+
 el("playShot").onclick = () => { if (loopShot) { stopLoop(); video.pause(); } else startLoop(); };
 el("hookAlways").onchange = updateOverlay;
 el("playerPortrait").onclick = () => openPlayer(el("playerVideo").dataset.clip, 0);
@@ -519,6 +587,7 @@ document.addEventListener("keydown", event => {
   else if (key === "i") el("setStart").click();
   else if (key === "o") el("setEnd").click();
   else if (key === "p") el("playShot").click();
+  else if (key === "e") el("editFraming").click();
   else if (key === "]" || key === "pagedown") { event.preventDefault(); goToPart(partIndex() + 1); }
   else if (key === "[" || key === "pageup") { event.preventDefault(); goToPart(partIndex() - 1); }
   else if (key === "arrowright") seekBy(event.shiftKey ? 5 : 1);
@@ -671,7 +740,8 @@ const PRESET_FIELDS = [
   ["shadowColor", "Shadow color (empty = none)", "color"], ["shadowOffset", "Shadow offset", "number", 0, 0.2, 0.01],
   ["glowColor", "Glow color (empty = none)", "color"], ["glowRadius", "Glow size", "number", 0, 1, 0.05],
   ["wordsPerGroup", "Words per group", "number", 1, 8, 1], ["maxLines", "Max lines", "number", 1, 4, 1],
-  ["maxWidth", "Max width", "number", 0.3, 1, 0.02], ["activeColor", "Spoken word color", "color"],
+  ["maxWidth", "Max width", "number", 0.3, 1, 0.02], ["wordSpacing", "Space between words", "number", 0, 1, 0.02],
+  ["activeColor", "Spoken word color", "color"],
   ["activeBox", "Spoken word box (empty = none)", "color"], ["activeScale", "Spoken word size", "number", 1, 1.6, 0.05],
   ["boxColor", "Box behind text (empty = none)", "color"], ["boxPadding", "Box padding", "number", 0, 1, 0.05],
   ["boxRadius", "Box roundness", "number", 0, 1, 0.05], ["popIn", "Pop-in animation", "check"],
@@ -680,7 +750,14 @@ const PRESET_FIELDS = [
 let previewTimer = null;
 
 function openPresetEditor() {
-  const base = (active() && effectivePreset(active())) || presets.list[0] || {};
+  const current = (active() && effectivePreset(active())) || presets.list[0];
+  el("presetPick").innerHTML = presets.list.map(item => `<option value="${item.slug}">${item.name}</option>`).join("");
+  el("presetPick").value = current ? current.slug : "";
+  fillPresetForm(current || {});
+  el("presetDialog").showModal();
+}
+
+function fillPresetForm(base) {
   const form = el("presetForm");
   form.innerHTML = "";
   for (const [key, label, kind, min, max, step] of PRESET_FIELDS) {
@@ -689,9 +766,7 @@ function openPresetEditor() {
     form.appendChild(caption);
     form.appendChild(buildPresetInput(key, kind, base[key] ?? "", min, max, step));
   }
-  form.querySelector('[data-key="name"]').value = `${base.name || "My preset"} copy`;
-  el("presetNote").textContent = "Saving with an existing name replaces that preset.";
-  el("presetDialog").showModal();
+  el("presetNote").textContent = "";
   refreshPresetPreview();
 }
 
@@ -736,17 +811,29 @@ function refreshPresetPreview() {
 }
 
 el("presetForm").addEventListener("input", refreshPresetPreview);
+el("presetPick").onchange = () => fillPresetForm(presets.list.find(item => item.slug === el("presetPick").value) || {});
 el("presets").onclick = openPresetEditor;
 el("presetCancel").onclick = () => el("presetDialog").close();
-el("presetSave").onclick = async () => {
+async function savePreset(slug) {
   const raw = readPreset();
   if (!raw.name) { el("presetNote").textContent = "Give the preset a name."; return; }
-  await call("/api/preset", raw);
+  slug = slug || raw.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "preset";
+  await call("/api/preset", {...raw, slug});
   await loadPresets();
   const clip = active();
-  const slug = raw.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "preset";
   if (clip) apply(await call(`/api/clip/${clip.id}`, {caption_preset: slug}));
   el("presetDialog").close();
+}
+
+el("presetSave").onclick = () => savePreset(el("presetPick").value);
+el("presetSaveNew").onclick = () => {
+  const name = readPreset().name;
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  if (presets.list.some(item => item.slug === slug)) {
+    el("presetNote").textContent = "That name is already used. Change the name, or use Save changes.";
+    return;
+  }
+  savePreset(null);
 };
 
 window.addEventListener("resize", updateOverlay);
