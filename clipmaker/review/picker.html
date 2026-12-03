@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pick shots</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: Segoe UI, sans-serif; background: #15171c; color: #e8e8ea; margin: 0; padding: 14px; }
+  header { display: flex; gap: 16px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+  h1 { font-size: 18px; margin: 0; }
+  #status { color: #9aa0ad; }
+  main { display: grid; grid-template-columns: minmax(520px, 1fr) 420px; gap: 16px; align-items: start; }
+  #stage { position: relative; background: #000; overflow: hidden; border-radius: 6px; line-height: 0; }
+  #video { width: 100%; display: block; }
+  #crop { position: absolute; pointer-events: none; box-shadow: 0 0 0 9999px rgba(0,0,0,.6); outline: 2px dashed #ffd34d; display: none; }
+  #hook { position: absolute; left: 50%; transform: translateX(-50%); top: 18%; width: 86%; text-align: center; color: #fff; font-weight: 800; line-height: 1.15; paint-order: stroke fill; -webkit-text-stroke: .2em #000; }
+  #loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #000c; line-height: 1.4; font-size: 16px; text-align: center; padding: 20px; }
+  #timeline { position: relative; height: 54px; background: #232731; border-radius: 4px; margin-top: 10px; cursor: pointer; overflow: hidden; }
+  .range { position: absolute; top: 8px; height: 38px; background: #2f7dd155; border: 1px solid #5aa0ee; border-radius: 3px; }
+  .range.active { background: #ffd34d44; border-color: #ffd34d; }
+  .range.off { opacity: .35; }
+  #playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; pointer-events: none; }
+  .partbar { display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+  #partLabel { font-variant-numeric: tabular-nums; color: #c9ced8; min-width: 190px; }
+  select { background: #232731; color: inherit; border: 1px solid #343a47; border-radius: 4px; padding: 5px; }
+  #overview { position: relative; height: 24px; background: #1d2028; border: 1px solid #2c3340; border-radius: 4px; margin-top: 6px; cursor: pointer; overflow: hidden; }
+  #overview .mini { position: absolute; top: 4px; height: 14px; background: #5aa0ee; border-radius: 2px; min-width: 2px; }
+  #overview .mini.active { background: #ffd34d; } #overview .mini.off { opacity: .35; }
+  #window { position: absolute; top: 0; bottom: 0; border: 2px solid #fff8; background: #ffffff1a; pointer-events: none; }
+  #overviewHead { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; pointer-events: none; }
+  .controls { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+  button { background: #2c3340; color: inherit; border: 1px solid #3d4556; border-radius: 4px; padding: 7px 12px; cursor: pointer; }
+  button.primary { background: #1f6b3a; } button.danger { background: #7a2a2a; }
+  button:disabled { opacity: .4; cursor: default; }
+  input[type=number], input[type=text] { background: #232731; color: inherit; border: 1px solid #343a47; border-radius: 4px; padding: 5px; }
+  #time { font-variant-numeric: tabular-nums; min-width: 150px; }
+  .hint { color: #9aa0ad; font-size: 12px; margin-top: 8px; line-height: 1.5; }
+  #shots { display: flex; flex-direction: column; gap: 8px; max-height: 82vh; overflow-y: auto; }
+  .shot { background: #1d2028; border: 1px solid #2c3340; border-radius: 6px; padding: 8px; }
+  .shot.active { border-color: #ffd34d; }
+  .shot .top { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+  .shot .top b { flex: 1; cursor: pointer; }
+  .shot .grid { display: grid; grid-template-columns: 56px 1fr 1fr; gap: 6px; align-items: center; }
+  .shot input[type=number] { width: 100%; } .shot input[type=text] { width: 100%; }
+  .badge { font-size: 12px; color: #9aa0ad; } .warn { color: #e0a43a; } .ok { color: #5fc27b; }
+  .empty { color: #9aa0ad; padding: 12px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } #shots { max-height: none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Pick shots</h1>
+  <span id="status"></span>
+  <button id="render" class="primary" disabled>Render selected</button>
+  <a id="finalLink" href="/review" style="display:none;color:#8ec5ff">Open final review &rarr;</a>
+</header>
+<main>
+  <div>
+    <div id="stage">
+      <video id="video" preload="auto"></video>
+      <div id="crop"><div id="hook"></div></div>
+      <div id="loading">Preparing preview&hellip;</div>
+    </div>
+    <div class="partbar">
+      <button id="prevPart">&larr; Previous part ([)</button>
+      <span id="partLabel"></span>
+      <button id="nextPart">Next part (]) &rarr;</button>
+      <label>Part length
+        <select id="partLength">
+          <option value="30">30 s</option><option value="60">1 min</option>
+          <option value="120">2 min</option><option value="300">5 min</option>
+          <option value="0">Whole video</option>
+        </select>
+      </label>
+    </div>
+    <div id="timeline"><div id="playhead"></div></div>
+    <div id="overview"><div id="window"></div><div id="overviewHead"></div></div>
+    <div class="controls">
+      <button id="play">Play (Space)</button>
+      <span id="time">0:00.0 / 0:00.0</span>
+      <button id="add">Add shot here (M)</button>
+      <button id="setStart">Set start (I)</button>
+      <button id="setEnd">Set end (O)</button>
+      <button id="playShot">Loop shot (P)</button>
+      <label><input type="checkbox" id="hookAlways" checked> Always show hook</label>
+    </div>
+    <div class="hint">Arrows seek 1 s (Shift: 5 s). The yellow frame is what the 9:16 video shows: Pan and Up/Down move it, Zoom resizes it. Zoomed out past the full height, the empty space above and below is filled with a blurred copy of the video. 16:9 versions always show the full frame.</div>
+  </div>
+  <div id="shots"></div>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const video = el("video");
+const DEFAULT_PART_SECONDS = 60, LONG_VIDEO_SECONDS = 90;
+let data = null, activeId = null, loopShot = false, rowsSignature = null, sourceSet = false, pollTimer = null;
+let partLength = 0;
+
+function choosePartLength() {
+  const duration = data.session.duration;
+  partLength = duration > LONG_VIDEO_SECONDS ? DEFAULT_PART_SECONDS : duration;
+  el("partLength").value = duration > LONG_VIDEO_SECONDS ? String(DEFAULT_PART_SECONDS) : "0";
+}
+
+function partCount() { return Math.max(1, Math.ceil(data.session.duration / partLength)); }
+function partIndex() { return Math.min(partCount() - 1, Math.floor(video.currentTime / partLength)); }
+function partStart() { return partIndex() * partLength; }
+
+function goToPart(index) {
+  const target = Math.max(0, Math.min(partCount() - 1, index));
+  video.currentTime = target * partLength;
+}
+
+async function call(path, body) {
+  const response = await fetch(path, body === undefined ? {} : {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  return response.json();
+}
+
+function format(seconds) {
+  const whole = Math.max(0, seconds), minutes = Math.floor(whole / 60);
+  return `${minutes}:${(whole - minutes * 60).toFixed(1).padStart(4, "0")}`;
+}
+
+function active() { return data.clips.find(clip => clip.id === activeId) || null; }
+
+async function refresh() {
+  apply(await call("/api/batch"));
+  clearTimeout(pollTimer);
+  const busy = data.session.proxyState === "preparing" || data.render.running
+    || data.clips.some(clip => clip.rendering);
+  if (busy) pollTimer = setTimeout(refresh, 1200);
+}
+
+function apply(payload) {
+  const firstTime = data === null;
+  data = payload;
+  if (firstTime) choosePartLength();
+  if (!active()) activeId = data.clips.length ? data.clips[0].id : null;
+  el("title").textContent = `${data.game} — pick shots`;
+  updateSource();
+  updateHeader();
+  drawShots();
+  drawTimeline();
+  updateOverlay();
+}
+
+function updateSource() {
+  const session = data.session, loading = el("loading");
+  if (session.proxyState === "ready") {
+    loading.style.display = "none";
+    if (!sourceSet) { video.src = "/media/source"; sourceSet = true; }
+  } else if (session.proxyState === "error") {
+    loading.textContent = `Preview failed: ${session.proxyError}`;
+  } else {
+    loading.textContent = `Preparing preview… ${Math.round(session.proxyProgress * 100)}%`;
+  }
+}
+
+function updateHeader() {
+  const selected = data.clips.filter(clip => clip.selected);
+  const toRender = selected.filter(clip => !clip.rendered);
+  const render = data.render;
+  el("render").disabled = render.running || toRender.length === 0;
+  el("render").textContent = render.running ? `Rendering ${render.done} of ${render.total}…`
+    : `Render ${toRender.length} selected`;
+  const rendered = selected.filter(clip => clip.rendered).length;
+  el("finalLink").style.display = rendered > 0 && !render.running ? "inline" : "none";
+  el("status").textContent = `${data.clips.length} shots · ${selected.length} selected · ${rendered} rendered`;
+}
+
+function drawShots() {
+  const container = el("shots");
+  const signature = data.clips.map(clip => clip.id).join(",");
+  if (signature !== rowsSignature) {
+    rowsSignature = signature;
+    container.innerHTML = data.clips.length ? "" : '<div class="empty">No shots yet. Press M while watching to add one.</div>';
+    for (const clip of data.clips) container.appendChild(buildRow(clip));
+  }
+  for (const clip of data.clips) updateRow(clip);
+}
+
+function buildRow(clip) {
+  const row = document.createElement("div");
+  row.className = "shot"; row.id = `row-${clip.id}`;
+  row.innerHTML = `
+    <div class="top">
+      <input type="checkbox" data-field="selected">
+      <b data-act="select">${clip.id}</b>
+      <span class="badge" data-role="state"></span>
+      <button data-act="loop">Loop</button>
+      <button class="danger" data-act="delete">Delete</button>
+    </div>
+    <div class="grid">
+      <label>Start</label><input type="number" step="0.5" data-field="start">
+      <input type="number" step="0.5" data-field="end">
+      <label>Hook</label><input type="text" data-field="hook" style="grid-column: span 2" placeholder="first 2.5 s text">
+      <label>Pan</label><input type="range" min="-1" max="1" step="0.05" data-field="pan" style="grid-column: span 2">
+      <label>Up/Down</label><input type="range" min="-1" max="1" step="0.05" data-field="tilt" style="grid-column: span 2">
+      <label>Zoom</label><input type="range" min="0.2" max="3" step="0.05" data-field="zoom">
+      <span class="badge" data-role="zoomValue"></span>
+    </div>
+    <div class="top" style="margin: 6px 0 0">
+      <button data-act="wholeFrame">Show whole frame</button>
+      <button data-act="resetFraming">Reset framing</button>
+    </div>`;
+  row.addEventListener("click", event => rowClick(clip.id, event));
+  row.addEventListener("change", event => fieldChanged(clip.id, event.target));
+  row.addEventListener("input", event => fieldInput(clip.id, event.target));
+  return row;
+}
+
+function updateRow(clip) {
+  const row = el(`row-${clip.id}`);
+  row.classList.toggle("active", clip.id === activeId);
+  for (const input of row.querySelectorAll("[data-field]")) {
+    if (document.activeElement === input) continue;
+    const name = input.dataset.field;
+    if (input.type === "checkbox") input.checked = clip.selected; else input.value = clip[name];
+  }
+  const length = clip.end - clip.start;
+  const outside = length < data.minSeconds || length > data.maxSeconds;
+  const state = clip.rendering ? "rendering…" : (clip.rendered ? "rendered" : "needs render");
+  row.querySelector('[data-role="zoomValue"]').textContent =
+    clip.zoom < data.session.zoomFit + 0.01 ? "whole frame" : `${Math.round(clip.zoom * 100)}%`;
+  const badge = row.querySelector('[data-role="state"]');
+  badge.innerHTML = `<span class="${outside ? "warn" : ""}">${length.toFixed(1)} s</span> · <span class="${clip.rendered ? "ok" : ""}">${state}</span>`;
+}
+
+async function setFraming(id, fields) {
+  apply(await call(`/api/clip/${id}`, fields));
+}
+
+function rowClick(id, event) {
+  const act = event.target.dataset.act;
+  if (act === "delete") { deleteShot(id); return; }
+  if (act === "wholeFrame") { setFraming(id, {zoom: data.session.zoomFit, pan: 0, tilt: 0}); return; }
+  if (act === "resetFraming") { setFraming(id, {zoom: 1, pan: 0, tilt: 0}); return; }
+  select(id);
+  if (act === "loop") { startLoop(); }
+}
+
+function select(id) {
+  activeId = id;
+  const clip = active();
+  if (clip) video.currentTime = clip.start;
+  drawShots(); drawTimeline(); updateOverlay();
+}
+
+async function fieldChanged(id, input) {
+  const name = input.dataset.field;
+  if (!name) return;
+  const value = input.type === "checkbox" ? input.checked
+    : (input.type === "text" ? input.value : Number(input.value));
+  apply(await call(`/api/clip/${id}`, {[name]: value}));
+  if (data.render.running === false && data.clips.some(clip => clip.rendering)) refresh();
+}
+
+const LIVE_FIELDS = ["pan", "tilt", "zoom", "hook"];
+
+function fieldInput(id, input) {
+  if (!LIVE_FIELDS.includes(input.dataset.field)) return;
+  const clip = data.clips.find(item => item.id === id);
+  clip[input.dataset.field] = input.type === "range" ? Number(input.value) : input.value;
+  updateRow(clip);
+  updateOverlay();
+}
+
+async function addShot() {
+  const before = new Set(data.clips.map(clip => clip.id));
+  apply(await call("/api/shot", {time: video.currentTime}));
+  const created = data.clips.find(clip => !before.has(clip.id));
+  if (created) { activeId = created.id; apply(data); }
+}
+
+async function deleteShot(id) {
+  apply(await call(`/api/clip/${id}/delete`, {}));
+}
+
+async function editActive(fields) {
+  const clip = active();
+  if (clip) apply(await call(`/api/clip/${clip.id}`, fields));
+}
+
+function startLoop() {
+  const clip = active();
+  if (!clip) return;
+  loopShot = true;
+  video.currentTime = clip.start;
+  video.play();
+  el("playShot").textContent = "Stop loop (P)";
+}
+
+function stopLoop() { loopShot = false; el("playShot").textContent = "Loop shot (P)"; }
+
+function drawTimeline() {
+  drawDetailTimeline();
+  drawOverview();
+  movePlayhead();
+}
+
+function drawDetailTimeline() {
+  const timeline = el("timeline"), windowStart = partStart();
+  for (const old of timeline.querySelectorAll(".range")) old.remove();
+  for (const clip of data.clips) {
+    const from = Math.max(clip.start, windowStart), to = Math.min(clip.end, windowStart + partLength);
+    if (to <= from) continue;
+    const range = document.createElement("div");
+    range.className = "range" + (clip.id === activeId ? " active" : "") + (clip.selected ? "" : " off");
+    range.style.left = `${(from - windowStart) / partLength * 100}%`;
+    range.style.width = `${(to - from) / partLength * 100}%`;
+    range.title = `${clip.id}: ${format(clip.start)} – ${format(clip.end)}`;
+    timeline.appendChild(range);
+  }
+}
+
+function drawOverview() {
+  const overview = el("overview"), duration = data.session.duration;
+  for (const old of overview.querySelectorAll(".mini")) old.remove();
+  for (const clip of data.clips) {
+    const mini = document.createElement("div");
+    mini.className = "mini" + (clip.id === activeId ? " active" : "") + (clip.selected ? "" : " off");
+    mini.style.left = `${clip.start / duration * 100}%`;
+    mini.style.width = `${(clip.end - clip.start) / duration * 100}%`;
+    overview.appendChild(mini);
+  }
+}
+
+function movePlayhead() {
+  const duration = data.session.duration, windowStart = partStart();
+  el("playhead").style.left = `${(video.currentTime - windowStart) / partLength * 100}%`;
+  el("overviewHead").style.left = `${video.currentTime / duration * 100}%`;
+  el("window").style.left = `${windowStart / duration * 100}%`;
+  el("window").style.width = `${Math.min(partLength, duration - windowStart) / duration * 100}%`;
+  el("time").textContent = `${format(video.currentTime)} / ${format(duration)}`;
+  el("partLabel").textContent = `Part ${partIndex() + 1} of ${partCount()} (${format(windowStart)} – ${format(Math.min(duration, windowStart + partLength))})`;
+  el("prevPart").disabled = partIndex() === 0;
+  el("nextPart").disabled = partIndex() >= partCount() - 1;
+}
+
+function updateOverlay() {
+  const clip = active(), crop = el("crop"), hook = el("hook");
+  if (!clip) { crop.style.display = "none"; return; }
+  const aspect = data.session.width / data.session.height;
+  const cropWidth = (9 / 16) / aspect / clip.zoom;
+  const cropHeight = 1 / clip.zoom;
+  const left = (1 - cropWidth) / 2 * (1 + clip.pan);
+  const top = (1 - cropHeight) / 2 * (1 + clip.tilt);
+  crop.style.display = "block";
+  crop.style.left = `${left * 100}%`;
+  crop.style.width = `${cropWidth * 100}%`;
+  crop.style.top = `${top * 100}%`;
+  crop.style.height = `${cropHeight * 100}%`;
+  const pixels = el("stage").clientWidth * cropWidth;
+  hook.style.fontSize = `${0.085 * pixels}px`;
+  const inHookWindow = video.currentTime >= clip.start && video.currentTime <= clip.start + data.hookSeconds;
+  hook.textContent = el("hookAlways").checked || inHookWindow ? clip.hook : "";
+}
+
+function togglePlay() { if (video.paused) video.play(); else { video.pause(); stopLoop(); } }
+
+function seekBy(seconds) { video.currentTime = Math.max(0, Math.min(data.session.duration, video.currentTime + seconds)); }
+
+let lastPartIndex = -1;
+video.addEventListener("timeupdate", () => {
+  const clip = active();
+  if (loopShot && clip && video.currentTime >= clip.end) video.currentTime = clip.start;
+  if (partIndex() !== lastPartIndex) { lastPartIndex = partIndex(); drawDetailTimeline(); }
+  movePlayhead(); updateOverlay();
+});
+video.addEventListener("seeked", () => { if (partIndex() !== lastPartIndex) { lastPartIndex = partIndex(); drawDetailTimeline(); } movePlayhead(); });
+video.addEventListener("pause", () => { el("play").textContent = "Play (Space)"; });
+video.addEventListener("play", () => { el("play").textContent = "Pause (Space)"; });
+
+let dragging = false;
+function fractionIn(element, event) {
+  const box = element.getBoundingClientRect();
+  return Math.max(0, Math.min(1, (event.clientX - box.left) / box.width));
+}
+function seekFromDetail(event) {
+  const time = partStart() + fractionIn(el("timeline"), event) * partLength;
+  video.currentTime = Math.min(time, data.session.duration);
+}
+function seekFromOverview(event) { video.currentTime = fractionIn(el("overview"), event) * data.session.duration; }
+function bindScrub(element, seek) {
+  element.addEventListener("pointerdown", event => { dragging = true; stopLoop(); seek(event); element.setPointerCapture(event.pointerId); });
+  element.addEventListener("pointermove", event => { if (dragging) seek(event); });
+  element.addEventListener("pointerup", () => { dragging = false; });
+}
+bindScrub(el("timeline"), seekFromDetail);
+bindScrub(el("overview"), seekFromOverview);
+el("prevPart").onclick = () => goToPart(partIndex() - 1);
+el("nextPart").onclick = () => goToPart(partIndex() + 1);
+el("partLength").onchange = () => {
+  const chosen = Number(el("partLength").value);
+  partLength = chosen === 0 ? data.session.duration : chosen;
+  lastPartIndex = -1;
+  drawTimeline();
+};
+
+el("play").onclick = togglePlay;
+el("add").onclick = addShot;
+el("setStart").onclick = () => editActive({start: Number(video.currentTime.toFixed(2))});
+el("setEnd").onclick = () => editActive({end: Number(video.currentTime.toFixed(2))});
+el("playShot").onclick = () => { if (loopShot) { stopLoop(); video.pause(); } else startLoop(); };
+el("hookAlways").onchange = updateOverlay;
+el("render").onclick = async () => { apply(await call("/api/render", {})); refresh(); };
+
+document.addEventListener("keydown", event => {
+  if (["INPUT", "TEXTAREA"].includes(event.target.tagName) && event.target.type !== "checkbox" && event.target.type !== "range") return;
+  const key = event.key.toLowerCase();
+  if (key === " ") { event.preventDefault(); togglePlay(); }
+  else if (key === "m") addShot();
+  else if (key === "i") el("setStart").click();
+  else if (key === "o") el("setEnd").click();
+  else if (key === "p") el("playShot").click();
+  else if (key === "]" || key === "pagedown") { event.preventDefault(); goToPart(partIndex() + 1); }
+  else if (key === "[" || key === "pageup") { event.preventDefault(); goToPart(partIndex() - 1); }
+  else if (key === "arrowright") seekBy(event.shiftKey ? 5 : 1);
+  else if (key === "arrowleft") seekBy(event.shiftKey ? -5 : -1);
+});
+
+window.addEventListener("resize", updateOverlay);
+refresh();
+</script>
+</body>
+</html>

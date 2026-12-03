@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Clip review</title>
+<style>
+  body { font-family: Segoe UI, sans-serif; background: #15171c; color: #e8e8ea; margin: 0; padding: 16px; }
+  header { display: flex; gap: 16px; align-items: baseline; margin-bottom: 12px; }
+  h1 { font-size: 18px; margin: 0; }
+  #progress { color: #9aa0ad; }
+  main { display: flex; gap: 20px; align-items: flex-start; }
+  video { background: #000; border-radius: 6px; }
+  #vertical { height: 70vh; }
+  #horizontal { width: 520px; }
+  form { display: grid; grid-template-columns: 90px 1fr; gap: 8px; align-items: center; margin: 12px 0; }
+  input[type=number], input[type=text] { background: #232731; color: inherit; border: 1px solid #343a47; border-radius: 4px; padding: 6px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  button { background: #2c3340; color: inherit; border: 1px solid #3d4556; border-radius: 4px; padding: 8px 14px; cursor: pointer; }
+  button.approve { background: #1f6b3a; } button.reject { background: #7a2a2a; }
+  button:disabled { opacity: .4; cursor: default; }
+  .warn { color: #e0a43a; } .error { color: #e06a6a; } .status { font-weight: 600; }
+  small { color: #9aa0ad; }
+</style>
+</head>
+<body>
+<header><h1 id="title">Clip review</h1><span id="progress"></span><a id="backLink" href="/pick" style="color:#8ec5ff;margin-left:auto">&larr; Shot picker</a></header>
+<main>
+  <div><video id="vertical" controls loop></video><br><small>9:16</small></div>
+  <div>
+    <video id="horizontal" controls loop></video><br><small>16:9</small>
+    <form id="fields">
+      <label>Start (s)</label><input id="start" type="number" step="0.5">
+      <label>End (s)</label><input id="end" type="number" step="0.5">
+      <label>Pan (-1 to 1)</label><input id="pan" type="number" step="0.1" min="-1" max="1">
+      <label>Hook text</label><input id="hook" type="text">
+    </form>
+    <div id="info"></div>
+    <div class="row">
+      <button id="recut">Re-cut with changes</button>
+      <button id="approve" class="approve">Approve (A)</button>
+      <button id="reject" class="reject">Reject (R)</button>
+      <button id="previous">&larr; Previous</button>
+      <button id="next">Next &rarr;</button>
+    </div>
+  </div>
+</main>
+<script>
+let data = null, index = 0, pollTimer = null;
+const el = id => document.getElementById(id);
+
+async function call(path, body) {
+  const response = await fetch(path, body === undefined ? {} : {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  return response.json();
+}
+
+function normalize(payload) {
+  payload.clips = payload.clips.filter(clip => clip.selected);
+  index = Math.max(0, Math.min(index, payload.clips.length - 1));
+  return payload;
+}
+
+async function load() { data = normalize(await call("/api/batch")); show(); }
+
+function show() {
+  if (!data.clips.length) {
+    el("title").textContent = "No selected shots";
+    el("progress").innerHTML = '<a href="/pick" style="color:#8ec5ff">Back to the shot picker</a>';
+    return;
+  }
+  const clip = data.clips[index];
+  el("title").textContent = `${data.game} — clip ${clip.id}`;
+  el("progress").textContent = `${index + 1} of ${data.clips.length} · ${data.approved} approved`;
+  for (const name of ["start", "end", "pan", "hook"]) el(name).value = clip[name];
+  const media = clip.rendered ? `/media/${clip.id}` : null;
+  setVideo("vertical", media && `${media}_9x16.mp4?v=${clip.rendered_with}`);
+  setVideo("horizontal", media && `${media}_16x9.mp4?v=${clip.rendered_with}`);
+  el("info").innerHTML = infoHtml(clip);
+  el("approve").disabled = !clip.rendered;
+  el("recut").disabled = clip.rendering;
+  clearTimeout(pollTimer);
+  if (clip.rendering) pollTimer = setTimeout(load, 1500);
+}
+
+function setVideo(id, src) {
+  const video = el(id);
+  if (!src) { video.removeAttribute("src"); video.load(); return; }
+  if (!video.src.endsWith(src)) { video.src = src; }
+}
+
+function infoHtml(clip) {
+  const length = clip.end - clip.start;
+  const tooShort = length < data.minSeconds, tooLong = length > data.maxSeconds;
+  const lengthNote = tooShort || tooLong ? `<span class="warn">${length.toFixed(1)} s is outside ${data.minSeconds}–${data.maxSeconds} s</span>` : `${length.toFixed(1)} s`;
+  const state = clip.rendering ? "rendering…" : (clip.rendered ? clip.status : "needs re-cut");
+  const error = clip.error ? `<div class="error">${clip.error}</div>` : "";
+  return `<div>${lengthNote} · source moment ${clip.time.toFixed(1)} s (${clip.kind}) · <span class="status">${state}</span></div>${error}`;
+}
+
+async function edit() {
+  const clip = data.clips[index];
+  const body = {start: +el("start").value, end: +el("end").value, pan: +el("pan").value, hook: el("hook").value};
+  data = normalize(await call(`/api/clip/${clip.id}`, body));
+}
+
+async function decide(status) {
+  data = normalize(await call(`/api/clip/${data.clips[index].id}/decision`, {status}));
+  show();
+}
+
+el("recut").onclick = async () => { await edit(); data = normalize(await call(`/api/clip/${data.clips[index].id}/render`, {})); show(); };
+el("approve").onclick = async () => { await decide("approved"); step(1); };
+el("reject").onclick = async () => { await decide("rejected"); step(1); };
+el("previous").onclick = () => step(-1);
+el("next").onclick = () => step(1);
+document.addEventListener("keydown", event => {
+  if (event.target.tagName === "INPUT") return;
+  if (event.key === "a") el("approve").click();
+  else if (event.key === "r") el("reject").click();
+  else if (event.key === "ArrowRight") step(1);
+  else if (event.key === "ArrowLeft") step(-1);
+});
+
+function step(delta) {
+  index = Math.max(0, Math.min(data.clips.length - 1, index + delta));
+  show();
+}
+load();
+</script>
+</body>
+</html>
