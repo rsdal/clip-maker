@@ -12,13 +12,29 @@ Double-click `Clip Maker.bat`: pick the recording, pick the game's `game.json` (
 
 Opening a recording again resumes its shots (times, framing, hook, sound and caption settings) from `shots.json` in its output folder. **Start fresh** discards them and reloads the F10 bookmarks.
 
-In the picker the recording plays (a small preview copy is made first if the browser can't play the file, e.g. ProRes). Long recordings are split into parts (30 s, 1, 2, 5 min or the whole video); **Previous/Next part** (or `[` and `]`) jump between them. Press **M** to add a shot at the playhead, **I**/**O** to set its start and end, use Pan, Up/Down and Zoom to frame the 9:16 version (sliders, exact number boxes, or **Edit framing** (E): drag the yellow frame on the video, scroll to zoom, hold Shift for slow, precise moves) (**Show whole frame** fits the entire picture and fills the empty space with a blurred copy; 16:9 always shows the full frame), **P** to loop the shot, Space to play, arrows to seek. Existing F10 bookmarks are loaded as shots. **Render N selected** renders the ticked shots into `<outputFolder>/<recording>/` as `<recording>_<shot>_9x16.mp4` and `..._16x9.mp4`; **Play render** previews a finished shot and **Open output folder** shows the files.
+In the picker the recording plays (a small preview copy is made first if the browser can't play the file, e.g. ProRes). Long recordings are split into parts (30 s, 1, 2, 5 min or the whole video); **Previous/Next part** (or `[` and `]`) jump between them. Press **M** to add a shot at the playhead, **I**/**O** to set its start and end, use Pan, Up/Down and Zoom to frame the 9:16 version (sliders, exact number boxes, or **Edit framing** (E): drag the yellow frame on the video, scroll to zoom, hold Shift for slow, precise moves) (**Show whole frame** fits the entire picture and fills the empty space with a blurred copy; 16:9 always shows the full frame), **P** to loop the shot, Space to play, arrows to seek. Existing F10 bookmarks are loaded as shots. **Render N selected** renders the ticked shots into `<outputFolder>/<recording>/` as `<recording>_<shot>_9x16.mp4` and `..._16x9.mp4` (plus `..._9x16_music.mp4` when the shot has music, see Music); **Play render** previews a finished shot and **Open output folder** shows the files.
 
 The same thing from a terminal: `py -m clipmaker pick "<session.mp4>" --game "<game>/ClipMaker/game.json"`. `CLIPMAKER_PORT` changes the page port (default 8765).
 
 ## Sound
 
 The shot's **Sound** row lists the recording's audio tracks. Untick a track to leave it out of the clip; the rest are mixed. With one mixed track, unticking it makes the clip silent. Captions are timed from the **Speech from** track chosen in the header, whether or not that track is ticked in a shot.
+
+### Music (YouTube Shorts)
+
+TikTok and Instagram sounds are added when posting, but YouTube Shorts can't add sounds, so a shot can also get its own music baked into one extra file, `<recording>_<shot>_9x16_music.mp4`. The normal `_9x16.mp4` and `_16x9.mp4` never contain music.
+
+Clip Maker doesn't download music: save tracks you are allowed to use (for example from Uppbeat's free plan or the YouTube Audio Library) into the `music/` folder (`.mp3 .wav .m4a .ogg .flac`; audio files there are not committed to git). The **Music...** button in the header lists that folder with a search box, a preview button per track and **Refresh** (the list is also rescanned every time you open the panel or come back to the page). **Find music** shows links that open Uppbeat and the YouTube Audio Library in new browser tabs.
+
+In a shot's **Music** section pick a track (the select, or **Browse...** and **Use**) and set:
+
+- **Volume** (default 25%), **Start at** (seconds into the track), **Fade in** (0.5 s) and **Fade out** (1 s).
+- **Lower under speech**: the music dips while words from the speech transcript are spoken (so it needs the recording's speech to be transcribed; a shot without speech isn't ducked).
+- **Loop if the track is shorter**: a shorter track repeats, a longer one is cut at the end of the shot. With looping off, a short track just ends.
+
+The music file is made from the rendered 9:16 file: its video is copied as it is and a new audio track mixes the shot's own sound (the ticked tracks) with the music. Changing any music setting marks the shot as needing a render; clearing the track deletes the old `_music` file on the next render. **Play render** has a **9:16 + music** button.
+
+Some licences ask for a credit. Put the text in a `.txt` next to the track with the same name (`My Track.mp3` -> `My Track.txt`); a shot that uses that track shows the text with a **Copy** button, ready to paste into the YouTube description.
 
 ## Captions
 
@@ -48,4 +64,4 @@ Lives in the game's own repo. Paths are relative to the file. Keys (all optional
 
 ## Not built yet
 
-Posting and scheduling, music, end cards, other-engine adapters.
+Posting and scheduling, end cards, other-engine adapters.

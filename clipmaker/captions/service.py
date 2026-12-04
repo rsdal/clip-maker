@@ -30,6 +30,11 @@ class CaptionService:
             return typed_words(clip.caption_text, clip.end - clip.start)
         return speech_words(self.transcripts.words, clip.caption_edits, clip.start, clip.end)
 
+    def speech_spans(self, clip: Clip) -> list[tuple[float, float]]:
+        """Clip-relative start and end of every spoken word, whatever the captions show."""
+        return [(word.start, word.end)
+                for word in speech_words(self.transcripts.words, {}, clip.start, clip.end)]
+
     def track_for(self, clip: Clip, aspect: str, size: tuple[int, int]) -> CaptionTrack | None:
         if not clip.captions or (aspect != PORTRAIT and not clip.caption_16x9):
             return None

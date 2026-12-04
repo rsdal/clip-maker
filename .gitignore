@@ -3,4 +3,5 @@ __pycache__/
 clips/
 libs/
 .state/
-
+music/*
+!music/README.txt

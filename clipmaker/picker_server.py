@@ -14,8 +14,9 @@ from .captions.preset import list_fonts, list_presets, save_preset
 from .captions.sample import sample_png
 from .captions.service import CaptionService
 from .framing import zoom_to_fit_width
+from .music import MUSIC_FOLDER, credit_text, list_tracks, resolve_track
 from .picker import PickerSession
-from .pipeline import render_one
+from .pipeline import is_current, render_one
 from .planner import Moment, clip_for
 from .profile import GameProfile
 
@@ -24,9 +25,14 @@ PORT = int(os.environ.get("CLIPMAKER_PORT", "8765"))
 PAGE_FILE = Path(__file__).parent / "web" / "picker.html"
 EDITABLE_FIELDS = ("start", "end", "pan", "tilt", "zoom", "hook", "selected", "muted_tracks",
                    "captions", "caption_source", "caption_preset", "caption_text", "caption_x",
-                   "caption_y", "caption_edits", "caption_16x9")
+                   "caption_y", "caption_edits", "caption_16x9", "music_track", "music_volume",
+                   "music_offset", "music_fade_in", "music_fade_out", "music_duck", "music_loop")
 CAPTION_PATH = re.compile(r"/api/caption/(c\d+)/(timeline|\d+\.png)")
 RANGE_PATTERN = re.compile(r"bytes=(\d*)-(\d*)")
+MUSIC_PATH = re.compile(r"/media/music/([^/]+)")
+MUSIC_CONTENT_TYPES = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4",
+                       ".ogg": "audio/ogg", ".flac": "audio/flac"}
+MAX_MUSIC_SECONDS = 3600.0
 MANUAL_KIND = "manual"
 STREAM_CHUNK_BYTES = 1024 * 1024
 PORTRAIT_SIZE = (1080, 1920)
@@ -75,12 +81,16 @@ def _handler_for(batch: Batch, profile: GameProfile, picker: PickerSession,
                 self._send_json(_batch_payload(batch, profile, picker, progress, captions))
             elif path == "/api/presets":
                 self._send_json({"presets": _preset_list(), "fonts": list_fonts()})
+            elif path == "/api/music":
+                self._send_json(_music_library())
             elif path.startswith("/api/transcript/"):
                 self._send_json(_transcript_words(batch, captions, path.rsplit("/", 1)[1]))
             elif CAPTION_PATH.fullmatch(path):
                 self._send_caption(*CAPTION_PATH.fullmatch(path).groups())
             elif path == "/media/source":
                 self._send_media(picker.media_path)
+            elif MUSIC_PATH.fullmatch(path):
+                self._send_music(unquote(MUSIC_PATH.fullmatch(path).group(1)))
             elif path.startswith("/media/clip/") and path.endswith(".mp4"):
                 self._send_media(batch.folder / Path(unquote(path[len("/media/clip/"):])).name)
             else:
@@ -117,6 +127,9 @@ def _handler_for(batch: Batch, profile: GameProfile, picker: PickerSession,
                 captions.transcripts.start(batch.speech_track)
             elif parts == ["api", "open-folder"]:
                 os.startfile(batch.folder)
+            elif parts == ["api", "open-music-folder"]:
+                MUSIC_FOLDER.mkdir(exist_ok=True)
+                os.startfile(MUSIC_FOLDER)
             elif len(parts) == 4 and parts[3] == "delete":
                 self._delete(parts[2])
             else:
@@ -140,6 +153,7 @@ def _handler_for(batch: Batch, profile: GameProfile, picker: PickerSession,
                 if name in body:
                     setattr(clip, name, body[name])
             _clamp_range(clip, picker.duration)
+            _clamp_music(clip)
             batch.save()
 
         def _delete(self, clip_id):
@@ -156,10 +170,17 @@ def _handler_for(batch: Batch, profile: GameProfile, picker: PickerSession,
             if progress.running:
                 return
             pending = [clip for clip in batch.clips
-                       if clip.selected and not clip.is_rendered(captions.signature(clip))]
+                       if clip.selected and not is_current(batch, clip, captions)]
             progress.running, progress.done, progress.total = True, 0, len(pending)
             threading.Thread(target=_render_pending,
                              args=(batch, profile, pending, progress, captions), daemon=True).start()
+
+        def _send_music(self, name):
+            track = resolve_track(name)
+            if track is None:
+                self.send_error(404)
+                return
+            self._send_media(track, MUSIC_CONTENT_TYPES[track.suffix.lower()])
 
         def _send_caption(self, clip_id, what):
             clip = next((item for item in batch.clips if item.id == clip_id), None)
@@ -208,14 +229,14 @@ def _handler_for(batch: Batch, profile: GameProfile, picker: PickerSession,
             self.end_headers()
             self.wfile.write(data)
 
-        def _send_media(self, path):
+        def _send_media(self, path, content_type="video/mp4"):
             if not path.is_file():
                 self.send_error(404)
                 return
             size = path.stat().st_size
             start, end = _requested_range(self.headers.get("Range"), size)
             self.send_response(206 if self.headers.get("Range") else 200)
-            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Type", content_type)
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Length", str(end - start + 1))
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
@@ -260,6 +281,21 @@ def _clamp_range(clip, duration: float | None) -> None:
         clip.start = min(clip.start, clip.end - 1.0)
 
 
+def _clamp_music(clip) -> None:
+    clip.music_track = Path(str(clip.music_track)).name if clip.music_track else ""
+    clip.music_volume = max(0.0, min(1.0, float(clip.music_volume)))
+    clip.music_offset = max(0.0, min(MAX_MUSIC_SECONDS, float(clip.music_offset)))
+    clip.music_fade_in = max(0.0, min(MAX_MUSIC_SECONDS, float(clip.music_fade_in)))
+    clip.music_fade_out = max(0.0, min(MAX_MUSIC_SECONDS, float(clip.music_fade_out)))
+    clip.music_duck, clip.music_loop = bool(clip.music_duck), bool(clip.music_loop)
+
+
+def _music_library() -> dict:
+    return {"folder": str(MUSIC_FOLDER),
+            "tracks": [{"name": track.name, "seconds": track.seconds, "credit": track.credit}
+                       for track in list_tracks()]}
+
+
 def _requested_range(header: str | None, size: int) -> tuple[int, int]:
     match = RANGE_PATTERN.match(header or "")
     if not match:
@@ -292,11 +328,13 @@ def _batch_payload(batch: Batch, profile: GameProfile, picker, progress: _Render
     clips = []
     for clip in batch.clips:
         item = asdict(clip)
-        item["rendered"] = clip.is_rendered(captions.signature(clip))
+        item["rendered"] = is_current(batch, clip, captions)
         item["captionVersion"] = captions.preview_version(clip)
         item["captionWords"] = len(captions.words_for(clip)) if clip.captions else 0
         item["length"] = clip.end - clip.start
         item["files"] = [batch.clip_path(clip.id, aspect).name for aspect in ASPECT_NAMES]
+        item["musicFile"] = batch.music_path(clip.id).name if clip.music_track else ""
+        item["musicCredit"] = credit_text(clip.music_track)
         clips.append(item)
     payload = {
         "game": batch.game,

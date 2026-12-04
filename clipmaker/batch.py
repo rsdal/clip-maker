@@ -33,20 +33,31 @@ class Clip:
     caption_y: float | None = None
     caption_edits: dict[str, str] = field(default_factory=dict)
     caption_16x9: bool = True
+    music_track: str = ""
+    music_volume: float = 0.25
+    music_offset: float = 0.0
+    music_fade_in: float = 0.5
+    music_fade_out: float = 1.0
+    music_duck: bool = True
+    music_loop: bool = True
     rendered_with: str = ""
     rendering: bool = False
     error: str = ""
 
-    def signature(self, captions_signature: str = "") -> str:
+    def signature(self, captions_signature: str = "", music_signature: str = "") -> str:
         captions = [self.captions, self.caption_source, self.caption_preset, self.caption_text,
                     self.caption_x, self.caption_y, self.caption_edits, self.caption_16x9,
                     captions_signature]
         return (f"{self.start:.3f}|{self.end:.3f}|{self.pan:.3f}|{self.tilt:.3f}"
                 f"|{self.zoom:.3f}|{self.hook}|{sorted(self.muted_tracks)}"
-                f"|{json.dumps(captions, sort_keys=True)}")
+                f"|{json.dumps(captions, sort_keys=True)}{self._music_part(music_signature)}")
 
-    def is_rendered(self, captions_signature: str = "") -> bool:
-        return self.rendered_with == self.signature(captions_signature)
+    def _music_part(self, music_signature: str) -> str:
+        if not self.music_track:
+            return ""
+        music = [self.music_track, self.music_volume, self.music_offset, self.music_fade_in,
+                 self.music_fade_out, self.music_duck, self.music_loop, music_signature]
+        return f"|{json.dumps(music)}"
 
 
 @dataclass
@@ -63,6 +74,9 @@ class Batch:
 
     def clip_path(self, clip_id: str, aspect: str) -> Path:
         return self.folder / f"{self.source.stem}_{clip_id}_{aspect}.mp4"
+
+    def music_path(self, clip_id: str) -> Path:
+        return self.folder / f"{self.source.stem}_{clip_id}_{PORTRAIT_ASPECT}_music.mp4"
 
     def save(self) -> None:
         with _SAVE_LOCK:

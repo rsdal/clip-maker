@@ -52,6 +52,19 @@
   .words { display: flex; flex-wrap: wrap; gap: 3px; max-height: 160px; overflow-y: auto; }
   .words input.word { padding: 2px 4px; min-width: 24px; }
   .words input.word.edited { border-color: #ffd34d; }
+  .music { border-top: 1px solid #2c3340; margin-top: 8px; padding-top: 6px; display: flex; flex-direction: column; gap: 6px; }
+  .music .top { margin: 0; flex-wrap: wrap; }
+  .music select { flex: 1; min-width: 0; }
+  .music > .top > .badge { flex-basis: 100%; }
+  .credit { display: flex; gap: 8px; align-items: flex-start; background: #232731; border: 1px solid #343a47; border-radius: 4px; padding: 6px; font-size: 12px; margin-top: 6px; }
+  .credit span { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #musicDialog { width: min(640px, 92vw); }
+  #musicList { max-height: 50vh; overflow-y: auto; margin-top: 8px; }
+  #musicList .track { display: flex; gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid #2c3340; }
+  #musicList .track .name { flex: 1; overflow-wrap: anywhere; }
+  #musicSearch { flex: 1; min-width: 160px; }
+  #findLinks { display: none; gap: 12px; } #findLinks.open { display: inline-flex; }
+  a { color: #7db7ff; }
   dialog { background: #1d2028; color: #e8e8ea; border: 1px solid #3d4556; border-radius: 8px; }
   dialog::backdrop { background: #000a; }
   #presetForm { display: grid; grid-template-columns: 190px 1fr; gap: 6px 10px; align-items: center; max-height: 70vh; overflow-y: auto; padding-right: 8px; }
@@ -69,6 +82,7 @@
   <label>Speech from <select id="speechTrack"></select></label>
   <span id="speechStatus" class="badge"></span>
   <button id="presets">Presets&hellip;</button>
+  <button id="musicOpen">Music&hellip;</button>
   <button id="openFolder">Open output folder</button>
   <button id="fresh" class="danger" title="Discard all shots and reload the F10 bookmarks">Start fresh</button>
 </header>
@@ -122,10 +136,28 @@
     <span id="presetNote" class="badge"></span>
   </div>
 </dialog>
+<dialog id="musicDialog">
+  <h3 id="musicTitle" style="margin-top:0">Music library</h3>
+  <div class="controls" style="margin-top:0">
+    <input type="text" id="musicSearch" placeholder="Search by file name">
+    <button id="musicRefresh" title="Rescan the music folder">Refresh</button>
+    <button id="musicFolder">Open music folder</button>
+    <button id="findMusic" title="Shows links that open in new browser tabs; download tracks yourself into the music folder">Find music</button>
+    <span id="findLinks">
+      <a href="https://uppbeat.io/browse/music" target="_blank" rel="noopener">Uppbeat</a>
+      <a href="https://studio.youtube.com/channel/UC/music" target="_blank" rel="noopener">YouTube Audio Library</a>
+    </span>
+  </div>
+  <div class="hint">Download a track from a source whose licence covers your use, save it in the music folder, then press Refresh. A text file with the same name (<code>Track.txt</code>) holds the credit line some licences ask for. Music goes only into the extra <code>_music</code> file for YouTube Shorts.</div>
+  <div id="musicList"></div>
+  <div class="controls"><button id="musicClose">Close</button></div>
+</dialog>
+<audio id="musicAudio"></audio>
 <dialog id="player">
   <video id="playerVideo" controls style="max-height:80vh;max-width:90vw"></video>
   <div class="controls">
     <button id="playerPortrait">9:16</button><button id="playerLandscape">16:9</button>
+    <button id="playerMusic" title="The 9:16 file with music, for YouTube Shorts">9:16 + music</button>
     <button id="playerClose">Close</button>
   </div>
 </dialog>
@@ -260,6 +292,32 @@ function buildRow(clip) {
       <div class="badge" data-role="captionNote"></div>
       <div class="words" data-role="words"></div>
     </div>
+    <div class="music">
+      <div class="top">
+        <span class="badge">Music (YouTube file)</span>
+        <select data-field="music_track" data-role="musicSelect"></select>
+        <button data-act="musicBrowse">Browse&hellip;</button>
+        <button data-act="musicPreview" data-role="musicPreview">&#9654; Preview</button>
+      </div>
+      <div data-role="musicBody" style="display:none">
+        <div class="grid">
+          <label>Volume</label><input type="range" min="0" max="1" step="0.05" data-field="music_volume">
+          <span class="badge" data-role="volumeLabel"></span>
+          <label>Start at</label><input type="number" min="0" step="0.5" data-field="music_offset" title="Seconds into the track where the music starts">
+          <span class="badge">s into track</span>
+          <label>Fade in</label><input type="number" min="0" step="0.1" data-field="music_fade_in">
+          <span class="badge">s</span>
+          <label>Fade out</label><input type="number" min="0" step="0.1" data-field="music_fade_out">
+          <span class="badge">s</span>
+        </div>
+        <div class="top" style="margin-top:6px">
+          <label><input type="checkbox" data-field="music_duck"> Lower under speech</label>
+          <label><input type="checkbox" data-field="music_loop"> Loop if the track is shorter</label>
+        </div>
+        <div class="badge" data-role="musicNote" style="margin-top:6px"></div>
+        <div class="credit" data-role="credit"><span data-role="creditText"></span><button data-act="copyCredit">Copy</button></div>
+      </div>
+    </div>
     <div class="top" style="margin: 6px 0 0">
       <button data-act="wholeFrame">Show whole frame</button>
       <button data-act="resetFraming">Reset framing</button>
@@ -301,8 +359,9 @@ function updateRow(clip) {
   const state = clip.rendering ? "rendering…" : (clip.rendered ? "rendered" : "needs render");
   row.querySelector('[data-act="play"]').style.display = clip.rendered ? "" : "none";
   updateCaptionRow(row, clip);
+  updateMusicRow(row, clip);
   const badge = row.querySelector('[data-role="state"]');
-  badge.innerHTML = `<span class="${outside ? "warn" : ""}">${length.toFixed(1)} s</span> · <span class="${clip.rendered ? "ok" : ""}">${state}</span>`;
+  badge.innerHTML = `<span class="${outside ? "warn" : ""}">${length.toFixed(1)} s</span> · <span class="${clip.rendered ? "ok" : ""}">${state}</span>${clip.music_track ? " \u00b7 \u266a" : ""}`;
 }
 
 async function setFraming(id, fields) {
@@ -314,6 +373,9 @@ function rowClick(id, event) {
   if (act === "delete") { deleteShot(id); return; }
   if (act === "play") { openPlayer(id, 0); return; }
   if (act === "resetCaptionPosition") { setFraming(id, {caption_x: null, caption_y: null}); return; }
+  if (act === "musicBrowse") { openMusic(id); return; }
+  if (act === "musicPreview") { previewShotMusic(id); return; }
+  if (act === "copyCredit") { copyCredit(id, event.target); return; }
   if (act === "editWords") { toggleWords(id, event.target.closest(".shot")); return; }
   if (event.target.dataset.start !== undefined) { select(id); video.currentTime = Number(event.target.dataset.start); return; }
   if (act === "wholeFrame") { setFraming(id, {zoom: data.session.zoomFit, pan: 0, tilt: 0}); return; }
@@ -325,7 +387,9 @@ function rowClick(id, event) {
 function openPlayer(id, fileIndex) {
   const clip = data.clips.find(item => item.id === id);
   video.pause(); stopLoop();
-  el("playerVideo").src = `/media/clip/${encodeURIComponent(clip.files[fileIndex])}?t=${Date.now()}`;
+  el("playerMusic").style.display = clip.musicFile ? "" : "none";
+  const name = [...clip.files, clip.musicFile][fileIndex];
+  el("playerVideo").src = `/media/clip/${encodeURIComponent(name)}?t=${Date.now()}`;
   el("playerVideo").dataset.clip = id;
   if (!el("player").open) el("player").showModal();
   el("playerVideo").play();
@@ -356,7 +420,7 @@ async function toggleTrack(id) {
   apply(await call(`/api/clip/${id}`, {muted_tracks: muted}));
 }
 
-const LIVE_FIELDS = ["pan", "tilt", "zoom", "hook"];
+const LIVE_FIELDS = ["pan", "tilt", "zoom", "hook", "music_volume"];
 
 function fieldInput(id, input) {
   if (!LIVE_FIELDS.includes(input.dataset.field)) return;
@@ -570,6 +634,7 @@ el("playShot").onclick = () => { if (loopShot) { stopLoop(); video.pause(); } el
 el("hookAlways").onchange = updateOverlay;
 el("playerPortrait").onclick = () => openPlayer(el("playerVideo").dataset.clip, 0);
 el("playerLandscape").onclick = () => openPlayer(el("playerVideo").dataset.clip, 1);
+el("playerMusic").onclick = () => openPlayer(el("playerVideo").dataset.clip, 2);
 el("playerClose").onclick = closePlayer;
 el("openFolder").onclick = () => call("/api/open-folder", {});
 el("fresh").onclick = async () => {
@@ -836,7 +901,157 @@ el("presetSaveNew").onclick = () => {
   savePreset(null);
 };
 
+// ---- music ------------------------------------------------------------------
+let music = {tracks: [], folder: ""}, musicTarget = null, previewing = null;
+const audio = el("musicAudio");
+
+async function loadMusic() {
+  music = await call("/api/music");
+  if (data) drawShots();
+  drawMusicList();
+}
+
+function mediaUrl(name) { return `/media/music/${encodeURIComponent(name)}`; }
+
+function trackOptions(clip) {
+  const names = music.tracks.map(track => track.name);
+  const missing = clip.music_track && !names.includes(clip.music_track) ? [clip.music_track] : [];
+  return ["", ...names, ...missing];
+}
+
+function fillMusicSelect(select, clip) {
+  const options = trackOptions(clip), key = options.join("|");
+  if (select.dataset.key === key) return;
+  select.dataset.key = key;
+  select.replaceChildren(...options.map(name => {
+    const option = document.createElement("option");
+    option.value = name;
+    option.textContent = name === "" ? "No music" : (music.tracks.some(track => track.name === name) ? name : `${name} (missing)`);
+    return option;
+  }));
+}
+
+function updateMusicRow(row, clip) {
+  const select = row.querySelector('[data-role="musicSelect"]');
+  fillMusicSelect(select, clip);
+  if (document.activeElement !== select) select.value = clip.music_track;
+  const found = music.tracks.some(track => track.name === clip.music_track);
+  row.querySelector('[data-role="musicBody"]').style.display = clip.music_track ? "" : "none";
+  const preview = row.querySelector('[data-role="musicPreview"]');
+  preview.style.display = found ? "" : "none";
+  preview.dataset.preview = clip.music_track;
+  row.querySelector('[data-role="volumeLabel"]').textContent = `${Math.round(clip.music_volume * 100)}%`;
+  row.querySelector('[data-role="musicNote"]').textContent = musicNote(clip, found);
+  row.querySelector('[data-role="credit"]').style.display = clip.musicCredit ? "" : "none";
+  row.querySelector('[data-role="creditText"]').textContent = clip.musicCredit;
+  refreshPreviewButtons();
+}
+
+function musicNote(clip, found) {
+  if (!clip.music_track) return "";
+  if (!found) return "This track is not in the music folder any more.";
+  return `Mixed into the extra ${clip.musicFile} (for YouTube Shorts). The 9:16 and 16:9 files stay without music.`;
+}
+
+async function copyCredit(id, button) {
+  const clip = data.clips.find(item => item.id === id);
+  await writeClipboard(clip.musicCredit);
+  button.textContent = "Copied";
+  setTimeout(() => { button.textContent = "Copy"; }, 1500);
+}
+
+async function writeClipboard(text) {
+  try { await navigator.clipboard.writeText(text); return; } catch (error) { /* fall back below */ }
+  const box = document.createElement("textarea");
+  box.value = text;
+  document.body.appendChild(box);
+  box.select();
+  document.execCommand("copy");
+  box.remove();
+}
+
+function playPreview(name, from, volume) {
+  if (previewing === name && !audio.paused) { audio.pause(); return; }
+  previewing = name;
+  audio.src = mediaUrl(name);
+  audio.currentTime = from;
+  audio.volume = volume;
+  audio.play();
+}
+
+function previewShotMusic(id) {
+  const clip = data.clips.find(item => item.id === id);
+  playPreview(clip.music_track, clip.music_offset, Math.max(clip.music_volume, 0.1));
+}
+
+function refreshPreviewButtons() {
+  const playing = !audio.paused;
+  for (const button of document.querySelectorAll("[data-preview]")) {
+    const on = playing && button.dataset.preview === previewing;
+    const compact = button.classList.contains("trackPlay");
+    button.innerHTML = on ? (compact ? "&#9632;" : "&#9632; Stop") : (compact ? "&#9654;" : "&#9654; Preview");
+  }
+}
+
+function openMusic(target) {
+  musicTarget = target;
+  el("musicTitle").textContent = target ? `Pick music for ${target}` : "Music library";
+  el("musicSearch").value = "";
+  loadMusic();
+  if (!el("musicDialog").open) el("musicDialog").showModal();
+}
+
+function drawMusicList() {
+  const list = el("musicList"), query = el("musicSearch").value.trim().toLowerCase();
+  const shown = music.tracks.filter(track => track.name.toLowerCase().includes(query));
+  list.replaceChildren();
+  if (!music.tracks.length) { list.textContent = `No audio files in ${music.folder} yet.`; return; }
+  if (!shown.length) { list.textContent = "No track matches that search."; return; }
+  for (const track of shown) list.appendChild(buildTrackRow(track));
+  refreshPreviewButtons();
+}
+
+function buildTrackRow(track) {
+  const row = document.createElement("div");
+  row.className = "track";
+  const play = document.createElement("button");
+  play.className = "trackPlay"; play.dataset.preview = track.name;
+  play.onclick = () => playPreview(track.name, 0, 1);
+  const name = document.createElement("span");
+  name.className = "name"; name.textContent = track.name;
+  const length = document.createElement("span");
+  length.className = "badge"; length.textContent = track.seconds ? format(track.seconds) : "";
+  const credit = document.createElement("span");
+  credit.className = "badge"; credit.textContent = track.credit ? "credit" : "";
+  row.append(play, name, length, credit);
+  if (musicTarget) row.appendChild(buildUseButton(track));
+  return row;
+}
+
+function buildUseButton(track) {
+  const button = document.createElement("button");
+  button.className = "primary"; button.textContent = "Use";
+  button.onclick = async () => {
+    apply(await call(`/api/clip/${musicTarget}`, {music_track: track.name}));
+    el("musicDialog").close();
+  };
+  return button;
+}
+
+audio.addEventListener("play", refreshPreviewButtons);
+audio.addEventListener("pause", refreshPreviewButtons);
+audio.addEventListener("ended", refreshPreviewButtons);
+el("musicDialog").addEventListener("close", () => audio.pause());
+el("musicOpen").onclick = () => openMusic(null);
+el("musicClose").onclick = () => el("musicDialog").close();
+el("musicRefresh").onclick = loadMusic;
+el("musicSearch").oninput = drawMusicList;
+el("musicFolder").onclick = () => call("/api/open-music-folder", {});
+el("findMusic").onclick = () => el("findLinks").classList.toggle("open");
+window.addEventListener("focus", loadMusic);
+
 window.addEventListener("resize", updateOverlay);
+loadMusic();
 loadPresets().then(refresh);
 requestAnimationFrame(function tick() { updateCaptionLayer(); requestAnimationFrame(tick); });
 </script>
